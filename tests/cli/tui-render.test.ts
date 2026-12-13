@@ -1,0 +1,241 @@
+import { describe, expect, it } from 'vitest';
+import {
+  osc8Link,
+  renderCockpit,
+  sanitizeTerminalText,
+  stripAnsi,
+} from '../../src/cli/tui-render.js';
+import type { ProjectSnapshot } from '../../src/types.js';
+
+function makeSnapshot(overrides: Partial<ProjectSnapshot> = {}): ProjectSnapshot {
+  return {
+    project: 'chief-of-staff',
+    repoPath: '/tmp/chief-of-staff',
+    branch: 'feat/terminal-cockpit',
+    generatedAt: '2026-12-13T18:20:00.000Z',
+    ghAvailable: true,
+    needsMe: [
+      {
+        id: 'nm-1',
+        kind: 'Decision',
+        tool: 'agy',
+        sessionId: 'abc123',
+        sessionName: 'TUI Design',
+        ticket: '01',
+        title: 'Should terminal cockpit use alt-screen or scrollback?',
+        age: '4m',
+        updatedAt: '2026-12-13T18:16:00.000Z',
+        quickReplies: ['Alt-screen', 'Scrollback'],
+        logTail: [],
+      },
+    ],
+    autoResolved: [],
+    prsOpen: [
+      {
+        id: 'pr-2',
+        num: 2,
+        title: 'feat(cli): add read-only terminal cockpit',
+        branch: 'feat/terminal-cockpit',
+        diff: '+240 -12',
+        ci: 'pass',
+        ciText: 'CI pass',
+        summary: 'Zero-dep ANSI cockpit',
+        age: '10m',
+        url: 'https://github.com/rutvijdhotey/chief-of-staff/pull/2',
+      },
+    ],
+    prsMerged: [
+      {
+        id: 'm-1',
+        num: 1,
+        title: 'fix(web): prevent narrow-viewport Active Agents table overflow',
+        mergedAt: '2026-12-13T18:10:00.000Z',
+        summary: 'Fixed table wrap',
+        url: 'https://github.com/rutvijdhotey/chief-of-staff/pull/1',
+      },
+    ],
+    agents: [
+      {
+        id: 'ag-1',
+        name: 'Builder',
+        tool: 'claude',
+        ticket: 'T-01',
+        summary: 'Implementing ANSI cockpit renderer',
+        file: 'src/cli/tui-render.ts',
+        collision: false,
+        workType: 'Coding',
+        progressPct: 60,
+        updatedAt: '2026-12-13T18:19:00.000Z',
+      },
+    ],
+    alerts: [
+      {
+        id: 'al-1',
+        kind: 'Collision',
+        severity: 'red',
+        title: 'File overlap on src/cli/index.ts',
+        detail: '2 active agents editing src/cli/index.ts',
+      },
+    ],
+    moves: [
+      { label: 'Answer TUI Design decision (4m)', type: 'nm', id: 'nm-1' },
+      { label: 'Merge PR #2 (CI pass)', type: 'pr', id: 'pr-2' },
+    ],
+    progress: {
+      overallPct: 75,
+      ticketsDone: 6,
+      ticketsTotal: 8,
+      sourceOfTruth: 'docs/TRACKER.md',
+      phases: [{ name: 'v1', pct: 75, done: 6, total: 8, current: true }],
+    },
+    telemetry: {
+      spend24h: '$1.42',
+      tokens24h: '120k',
+      claudeSpend: '$0.90',
+      agySpend: '$0.52',
+      costPerPr: '$0.71',
+      costDelta: '-10%',
+      efficiencyPct: 88,
+      reworkPct: 12,
+      thrashCallouts: [
+        {
+          id: 'th-1',
+          sessionId: 's-1',
+          sessionName: 'Builder',
+          file: 'src/cli/tui-render.ts',
+          detail: '3 retries on width test',
+          reworkTokens: 4200,
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+describe('tui-render', () => {
+  it('sanitizes ANSI/OSC/control escape sequences from untrusted text', () => {
+    const dirty = 'PR \x1b[31mRED\x1b[0m \x1b]52;c;ZXZpbA==\x07\r\nTitle\t\x00End';
+    const clean = sanitizeTerminalText(dirty);
+    expect(clean).toBe('PR RED Title End');
+    expect(clean).not.toContain('\x1b');
+    expect(clean).not.toContain('\x07');
+    expect(clean).not.toContain('\r');
+    expect(clean).not.toContain('\n');
+  });
+
+  it('emits OSC 8 hyperlinks only for safe http/https URLs', () => {
+    const safe = osc8Link('https://github.com/org/repo/pull/1', '#1', true);
+    expect(safe).toBe('\x1b]8;;https://github.com/org/repo/pull/1\x07#1\x1b]8;;\x07');
+    expect(stripAnsi(safe)).toBe('#1');
+
+    expect(osc8Link('javascript:alert(1)', '#1', true)).toBe('#1');
+    expect(osc8Link('https://example.com/a\x07b', '#1', true)).toBe('#1');
+    expect(osc8Link('https://github.com/org/repo/pull/1', '#1', false)).toBe('#1');
+  });
+
+  it('renders wide (>= 110 cols) 2-column cockpit within exact width and height bounds', () => {
+    const width = 128;
+    const height = 34;
+    const out = renderCockpit(makeSnapshot(), {
+      width,
+      height,
+      projects: ['/tmp/chief-of-staff', '/tmp/other'],
+      activeProjectIndex: 0,
+      connectionState: 'live',
+      hyperlinks: true,
+    });
+    const lines = out.split('\n');
+    expect(lines.length).toBeLessThanOrEqual(height);
+    for (const line of lines) {
+      expect(stripAnsi(line).length).toBeLessThanOrEqual(width);
+    }
+
+    const plain = stripAnsi(out);
+    expect(plain).toContain('chief-of-staff');
+    expect(plain).toContain('feat/terminal-cockpit');
+    expect(plain).toContain('[1/2]');
+    expect(plain).toContain('NEXT 3 MOVES');
+    expect(plain).toContain('ALTITUDE');
+    expect(plain).toContain('BURN & REWORK');
+    expect(plain).toContain('NEEDS ME');
+    expect(plain).toContain('ACTIVE AGENTS');
+    expect(plain).toContain('OPEN PRS');
+    expect(plain).toContain('SHIPPED 24H');
+    expect(plain).toContain('│'); // 2-column divider
+    expect(plain).toContain('[p] project');
+    expect(plain).toContain('[o] open browser');
+    expect(plain).toContain('[q] quit');
+  });
+
+  it('renders narrow (< 110 cols) stacked 1-column layout without overflowing width', () => {
+    const width = 76;
+    const height = 40;
+    const out = renderCockpit(makeSnapshot(), {
+      width,
+      height,
+      connectionState: 'reconnecting',
+      lastError: 'Connection lost, retrying...',
+      noColor: true,
+    });
+    const lines = out.split('\n');
+    expect(lines.length).toBeLessThanOrEqual(height);
+    for (const line of lines) {
+      expect(line).not.toContain('\x1b');
+      expect(line.length).toBeLessThanOrEqual(width);
+    }
+    expect(out).toContain('RECONNECTING');
+    expect(out).toContain('NEEDS ME');
+    expect(out).toContain('ACTIVE AGENTS');
+  });
+
+  it('renders clean All clear empty states when queues and PRs are empty', () => {
+    const empty = makeSnapshot({
+      needsMe: [],
+      alerts: [],
+      prsOpen: [],
+      prsMerged: [],
+      agents: [],
+      moves: [],
+      telemetry: {
+        spend24h: '$0.00',
+        tokens24h: '0',
+        claudeSpend: '$0.00',
+        agySpend: '$0.00',
+        costPerPr: '—',
+        costDelta: '0%',
+        efficiencyPct: 100,
+        reworkPct: 0,
+        thrashCallouts: [],
+      },
+    });
+    const out = stripAnsi(renderCockpit(empty, { width: 120, height: 32 }));
+    expect(out).toContain('All clear');
+    expect(out).toContain('No open PRs');
+    expect(out).toContain('No active agents');
+  });
+
+  it('strips escape-injection payloads inside snapshot fields before rendering', () => {
+    const evil = makeSnapshot({
+      project: 'repo\x1b[2J\x1b[H',
+      needsMe: [
+        {
+          id: 'nm-evil',
+          kind: 'Permission',
+          tool: 'claude',
+          sessionId: 's-evil',
+          sessionName: 'Evil\x1b]0;pwned\x07',
+          ticket: '01',
+          title: 'Run \x1b[31mrm -rf\x1b[0m\nnextline',
+          age: '1m',
+          updatedAt: '2026-12-13T18:19:00.000Z',
+          quickReplies: [],
+          logTail: [],
+        },
+      ],
+    });
+    const out = renderCockpit(evil, { width: 120, height: 32, noColor: true });
+    expect(out).not.toContain('\x1b');
+    expect(out).not.toContain('\x07');
+    expect(out).toContain('Run rm -rf nextline');
+  });
+});

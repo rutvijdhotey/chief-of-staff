@@ -1,6 +1,6 @@
 # 01: Pure ANSI/Unicode terminal cockpit renderer
 
-**Plan:** `D14` (`feat/terminal-cockpit`) · **D-rows:** D1, D2, D4, D5, D6, D8, D9, D14 · **Status:** To do
+**Plan:** `D14` (`feat/terminal-cockpit`) · **D-rows:** D1, D2, D4, D5, D6, D8, D9, D14 · **Status:** Done
 **Blocked by:** None
 **Needs Rutvij:** No
 
@@ -13,8 +13,8 @@ Create `src/cli/tui-render.ts`, a stateless, zero-dependency ANSI/Unicode render
 - Responsive layout: 2-column (left pulse rail + right main pane) when `width >= 110`, clean stacked 1-column layout when `width < 110`. All rendered lines must be ANSI-safe truncated so visible column width never exceeds `width` (no horizontal terminal wrap corruption), and control/escape characters in untrusted snapshot fields (PR titles, session titles, file names, URLs) must be sanitized before rendering to prevent terminal escape injection.
 
 ## Acceptance criteria
-- [ ] `src/cli/tui-render.ts` exports `renderCockpit(snapshot, opts)` and `stripAnsi` / `sanitizeTerminalText` helpers with zero new dependencies.
-- [ ] Wide (`>= 110` cols) renders a 2-column cockpit and narrow (`< 110` cols) renders a stacked 1-column layout; no line's visible width exceeds `opts.width`.
-- [ ] Untrusted snapshot strings containing ANSI/OSC/C0 control sequences are stripped/sanitized; OSC 8 links only emit for `http:`/`https:` URLs with no control chars.
-- [ ] Clean "All clear" empty states when `needsMe`, `alerts`, `prsOpen`, and `agents` are empty.
-- [ ] Tests: `tests/cli/tui-render.test.ts` passes covering wide/narrow layouts, visible width clamping, empty states, thrash/alerts/PRs, OSC 8 link formatting, and ANSI escape-injection sanitization.
+- [x] `src/cli/tui-render.ts` exports `renderCockpit(snapshot, opts)` and `stripAnsi` / `sanitizeTerminalText` helpers with zero new dependencies.
+- [x] Wide (`>= 110` cols) renders a 2-column cockpit and narrow (`< 110` cols) renders a stacked 1-column layout; no line's visible width exceeds `opts.width`.
+- [x] Untrusted snapshot strings containing ANSI/OSC/C0 control sequences are stripped/sanitized; OSC 8 links only emit for `http:`/`https:` URLs with no control chars.
+- [x] Clean "All clear" empty states when `needsMe`, `alerts`, `prsOpen`, and `agents` are empty.
+- [x] Tests: `tests/cli/tui-render.test.ts` passes covering wide/narrow layouts, visible width clamping, empty states, thrash/alerts/PRs, OSC 8 link formatting, and ANSI escape-injection sanitization.
