@@ -1,8 +1,14 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { RawSession } from '../types.js';
-import { extractTicket, inferWorkType, isQuestionText, normalizeFilePath } from './shared.js';
+import {
+  extractTicket,
+  inferWorkType,
+  isEditTool,
+  isQuestionText,
+  normalizeFilePath,
+} from './shared.js';
 
 export interface AntigravityConversationMeta {
   id: string;
@@ -21,12 +27,57 @@ function escapeRegExp(s: string): string {
 }
 
 function textReferencesRepo(text: string, normRepo: string): boolean {
-  const re = new RegExp(`(^|[^A-Za-z0-9._-])${escapeRegExp(normRepo)}(?=$|[/\\\\"'\`\\s,;:)])`);
+  if (!normRepo) return false;
+  const re = new RegExp(
+    `(^|[^A-Za-z0-9._-])${escapeRegExp(normRepo)}(?!/(?:\\.\\.)(?:/|$|["'\`\\s,;:)]))(?=$|[/\\\\"'\`\\s,;:)])`,
+  );
   return re.test(text);
 }
 
 function pathWithinRepo(fp: string, normRepo: string): boolean {
-  return fp === normRepo || fp.startsWith(normRepo + '/') || fp.startsWith(normRepo + '\\');
+  if (!normRepo || !isAbsolute(fp)) return false;
+  const rel = relative(resolve(normRepo), resolve(fp));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+function safeTokens(val: unknown): number {
+  return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : 0;
+}
+
+function unquoteArg(val: unknown): unknown {
+  if (typeof val !== 'string') return val;
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
+    (trimmed.startsWith('{') && trimmed.endsWith('}'))
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return val;
+    }
+  }
+  return val;
+}
+
+function extractUserRequestText(raw: string): string {
+  const lower = raw.toLowerCase();
+  const openTag = '<user_request>';
+  const closeTag = '</user_request>';
+  const start = lower.indexOf(openTag);
+  if (start === -1) return raw.trim();
+  const bodyStart = start + openTag.length;
+  const end = lower.indexOf(closeTag, bodyStart);
+  return (end === -1 ? raw : raw.slice(bodyStart, end)).trim();
+}
+
+function firstSummaryLine(text: string): string {
+  const line = text
+    .split('\n')
+    .map((l) => l.trim().replace(/^[#*\-\s]+/, ''))
+    .find((l) => l.length > 0);
+  return (line ?? text.trim()).slice(0, 100);
 }
 
 export function parseAntigravityTranscript(
@@ -42,16 +93,81 @@ export function parseAntigravityTranscript(
   let failedToolRuns = 0;
   let parseWarnings = 0;
   let updatedAt = new Date(0).toISOString();
+  let updatedAtMs = 0;
   let lastTurnRole: 'user' | 'model' | null = null;
   let lastModelText = '';
   let ticket: string | undefined;
   let summary: string | undefined;
+  let latestFocus: string | undefined;
+  let stepsProgressPct: number | undefined;
+  let afterError = false;
 
   const editedSet = new Set<string>();
-  const fileEditCounts: Record<string, number> = {};
+  const fileEditCounts: Record<string, number> = Object.create(null);
   const recentUserAnswers: string[] = [];
   const toolNames: string[] = [];
   const log: string[] = [];
+
+  const processToolCall = (rawTc: unknown): void => {
+    if (!rawTc || typeof rawTc !== 'object' || Array.isArray(rawTc)) return;
+    const tc = rawTc as Record<string, unknown>;
+    if (typeof tc.name !== 'string') return;
+
+    const rawArgs = (tc.args ?? tc.input ?? {}) as Record<string, unknown>;
+
+    if (tc.name === 'update_focus') {
+      const focusVal = unquoteArg(rawArgs.focus);
+      if (typeof focusVal === 'string' && focusVal.trim()) {
+        latestFocus = focusVal.trim().slice(0, 100);
+      }
+      return;
+    }
+
+    if (tc.name === 'update_steps') {
+      if (rawArgs.steps !== undefined) {
+        const stepsVal = unquoteArg(rawArgs.steps);
+        if (!Array.isArray(stepsVal)) {
+          parseWarnings++;
+        } else if (stepsVal.length === 0) {
+          stepsProgressPct = undefined;
+        } else {
+          const doneCount = stepsVal.filter((s) => {
+            if (!s || typeof s !== 'object') return false;
+            const status = (s as Record<string, unknown>).status;
+            return status === 'done' || status === 'skipped';
+          }).length;
+          stepsProgressPct = Math.round((doneCount / stepsVal.length) * 100);
+        }
+      }
+      return;
+    }
+
+    toolNames.push(tc.name);
+
+    const rawFp =
+      rawArgs.Path ??
+      rawArgs.path ??
+      rawArgs.TargetFile ??
+      rawArgs.AbsolutePath ??
+      rawArgs.file_path;
+    const unquotedFp = unquoteArg(rawFp);
+    const fp = typeof unquotedFp === 'string' ? unquotedFp.trim() : undefined;
+
+    if (fp) {
+      const inRepo = pathWithinRepo(fp, normRepo);
+      if (inRepo) matchesRepo = true;
+      if (isEditTool(tc.name)) {
+        if (!isAbsolute(fp) || inRepo) {
+          const norm = normalizeFilePath(fp, normRepo);
+          editedSet.add(norm);
+          fileEditCounts[norm] = (fileEditCounts[norm] ?? 0) + 1;
+          log.push(`[tool] ${tc.name} ${norm}`);
+        }
+      } else {
+        log.push(`[tool] ${tc.name}`);
+      }
+    }
+  };
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
@@ -70,69 +186,108 @@ export function parseAntigravityTranscript(
       continue;
     }
 
-    if (textReferencesRepo(trimmed, normRepo)) {
+    const isSystemEntry =
+      entry.type === 'SYSTEM_MESSAGE' || entry.source === 'SYSTEM_SDK';
+
+    if (!isSystemEntry && textReferencesRepo(trimmed, normRepo)) {
       matchesRepo = true;
     }
 
-    if (typeof entry.timestamp === 'string' && entry.timestamp > updatedAt) {
-      updatedAt = entry.timestamp;
+    const ts =
+      typeof entry.timestamp === 'string'
+        ? entry.timestamp
+        : typeof entry.created_at === 'string'
+          ? entry.created_at
+          : undefined;
+    if (ts) {
+      const tsMs = Date.parse(ts);
+      if (Number.isFinite(tsMs) && tsMs > updatedAtMs) {
+        updatedAtMs = tsMs;
+        updatedAt = ts;
+      }
     }
 
     const usage = (entry.usage ?? {}) as Record<string, unknown>;
     const turnTokens =
-      (typeof usage.inputTokens === 'number' ? usage.inputTokens : 0) +
-      (typeof usage.outputTokens === 'number' ? usage.outputTokens : 0) +
-      (typeof usage.input_tokens === 'number' ? usage.input_tokens : 0) +
-      (typeof usage.output_tokens === 'number' ? usage.output_tokens : 0) +
-      (typeof entry.tokenCount === 'number' ? entry.tokenCount : 0);
+      safeTokens(usage.inputTokens) +
+      safeTokens(usage.outputTokens) +
+      safeTokens(usage.input_tokens) +
+      safeTokens(usage.output_tokens) +
+      safeTokens(entry.input_tokens) +
+      safeTokens(entry.output_tokens) +
+      safeTokens(entry.cache_read_tokens) +
+      safeTokens(entry.tokenCount);
     totalTokens += turnTokens;
 
     const role = typeof entry.role === 'string' ? entry.role : '';
-    const text = typeof entry.text === 'string' ? entry.text.trim() : '';
+    const isUserEntry =
+      role === 'user' || entry.type === 'USER_INPUT' || entry.source === 'USER_EXPLICIT';
+    const isModelEntry =
+      role === 'model' || role === 'assistant' || entry.type === 'PLANNER_RESPONSE';
+    const isErrorEntry =
+      entry.isError === true || entry.is_error === true || entry.status === 'ERROR';
 
-    if (role === 'user' && text) {
-      lastTurnRole = 'user';
-      recentUserAnswers.push(text.slice(0, 300));
-      if (!summary) summary = text.slice(0, 100);
-      if (!ticket) ticket = extractTicket(text);
-      log.push(`[user] ${text.slice(0, 180)}`);
-    } else if (role === 'model' || role === 'assistant') {
-      if (text) {
-        lastTurnRole = 'model';
-        lastModelText = text;
-        if (!ticket) ticket = extractTicket(text);
-        log.push(`[agy] ${text.slice(0, 180)}`);
+    if (isUserEntry) {
+      afterError = false;
+      const rawUserText =
+        typeof entry.text === 'string'
+          ? entry.text
+          : typeof entry.content === 'string'
+            ? entry.content
+            : '';
+      const userText = extractUserRequestText(rawUserText);
+      if (userText) {
+        lastTurnRole = 'user';
+        recentUserAnswers.push(userText.slice(0, 300));
+        if (!summary) summary = firstSummaryLine(userText);
+        if (!ticket) ticket = extractTicket(userText);
+        log.push(`[user] ${firstSummaryLine(userText).slice(0, 180)}`);
       }
-      const toolCall = (entry.toolCall ?? entry.tool_call) as Record<string, unknown> | undefined;
-      if (toolCall && typeof toolCall.name === 'string') {
-        toolNames.push(toolCall.name);
-        const args = (toolCall.args ?? toolCall.input ?? {}) as Record<string, unknown>;
-        const fp =
-          typeof args.Path === 'string'
-            ? args.Path
-            : typeof args.path === 'string'
-              ? args.path
-              : typeof args.TargetFile === 'string'
-                ? args.TargetFile
-                : undefined;
-        if (fp) {
-          if (pathWithinRepo(fp, normRepo)) matchesRepo = true;
-          if (/edit|write|replace/i.test(toolCall.name)) {
-            const norm = normalizeFilePath(fp, normRepo);
-            editedSet.add(norm);
-            fileEditCounts[norm] = (fileEditCounts[norm] ?? 0) + 1;
-            log.push(`[tool] ${toolCall.name} ${norm}`);
-          } else {
-            log.push(`[tool] ${toolCall.name}`);
-          }
+    } else if (isModelEntry) {
+      if (afterError && turnTokens > 0) {
+        reworkTokens += turnTokens;
+        afterError = false;
+      }
+      const modelText = (
+        typeof entry.text === 'string'
+          ? entry.text
+          : typeof entry.response === 'string'
+            ? entry.response
+            : entry.type === 'PLANNER_RESPONSE' && typeof entry.content === 'string'
+              ? entry.content
+              : ''
+      ).trim();
+      if (modelText) {
+        lastTurnRole = 'model';
+        lastModelText = modelText;
+        if (!ticket) ticket = extractTicket(modelText);
+        log.push(`[agy] ${modelText.slice(0, 180)}`);
+      }
+      const singleToolCall = entry.toolCall ?? entry.tool_call;
+      if (singleToolCall) {
+        processToolCall(singleToolCall);
+      }
+      if (Array.isArray(entry.tool_calls)) {
+        for (const tc of entry.tool_calls) {
+          processToolCall(tc);
         }
       }
+    } else if (!isErrorEntry && !isSystemEntry) {
+      afterError = false;
     }
 
-    if (entry.isError === true || entry.is_error === true) {
+    if (isErrorEntry) {
       failedToolRuns++;
       reworkTokens += turnTokens;
-      log.push(`[err] ${text.slice(0, 140) || 'Tool error'}`);
+      afterError = true;
+      const errText = (
+        typeof entry.text === 'string'
+          ? entry.text
+          : typeof entry.content === 'string'
+            ? entry.content
+            : ''
+      ).trim();
+      log.push(`[err] ${errText.slice(0, 140) || 'Tool error'}`);
     }
   }
 
@@ -143,8 +298,7 @@ export function parseAntigravityTranscript(
       ? lastModelText.slice(0, 280)
       : undefined;
 
-  const updatedMs = Date.parse(updatedAt);
-  const active = Number.isFinite(updatedMs) && Date.now() - updatedMs < 15 * 60 * 1000;
+  const active = updatedAtMs > 0 && Date.now() - updatedAtMs < 15 * 60 * 1000;
 
   return {
     id: convId,
@@ -159,9 +313,13 @@ export function parseAntigravityTranscript(
     pendingQuestion,
     recentUserAnswers: recentUserAnswers.slice(-10),
     ticket: ticket ?? 'GENERAL',
-    summary: summary ?? (pendingQuestion ? pendingQuestion.slice(0, 80) : `Antigravity ${convId.slice(0, 8)}`),
+    summary:
+      summary ||
+      latestFocus ||
+      (pendingQuestion ? pendingQuestion.slice(0, 80) : `Antigravity ${convId.slice(0, 8)}`),
     workType: inferWorkType(toolNames, Boolean(pendingQuestion)),
-    progressPct: pendingQuestion ? 70 : active ? 50 : 100,
+    progressPct:
+      stepsProgressPct !== undefined ? stepsProgressPct : pendingQuestion ? 70 : active ? 50 : 100,
     log: log.slice(-20),
     parseWarnings,
     updatedAt,

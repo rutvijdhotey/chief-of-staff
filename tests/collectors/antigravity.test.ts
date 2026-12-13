@@ -79,4 +79,184 @@ describe('antigravity collector', () => {
     });
     expect(res2).toEqual([]);
   });
+
+  it('parses real Antigravity transcript schema with USER_INPUT, PLANNER_RESPONSE, tool_calls, and update_steps', () => {
+    const jsonl = [
+      JSON.stringify({
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-13T16:40:37Z',
+        content:
+          '<USER_REQUEST>\nPolish Chief of Staff Dashboard for D14\n\nExtra details here.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>',
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: 'SYSTEM_SDK',
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: '2026-12-13T16:40:37Z',
+        content: 'System prompt should not overwrite summary',
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-13T16:41:00Z',
+        input_tokens: 1500,
+        output_tokens: 300,
+        cache_read_tokens: 200,
+        tool_calls: [
+          {
+            name: 'update_focus',
+            args: { focus: '"Enriching Antigravity parser"' },
+          },
+          {
+            name: 'update_steps',
+            args: {
+              steps: JSON.stringify([
+                { title: 'Step 1', status: 'done' },
+                { title: 'Step 2', status: 'done' },
+                { title: 'Step 3', status: 'in_progress' },
+                { title: 'Step 4', status: 'pending' },
+              ]),
+            },
+          },
+          {
+            name: 'edit_file',
+            args: {
+              Path: JSON.stringify('/Users/alice/my-app/src/collectors/antigravity.ts'),
+            },
+          },
+        ],
+      }),
+      JSON.stringify({
+        step_index: 3,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'ERROR',
+        created_at: '2026-12-13T16:41:05Z',
+        content: 'Tool execution failed',
+      }),
+    ].join('\n');
+
+    const session = parseAntigravityTranscript(jsonl, 'conv-real-1', '/Users/alice/my-app');
+    expect(session).not.toBeNull();
+    expect(session!.summary).toBe('Polish Chief of Staff Dashboard for D14');
+    expect(session!.ticket).toBe('D14');
+    expect(session!.editedFiles).toEqual(['src/collectors/antigravity.ts']);
+    expect(session!.workType).toBe('Coding');
+    expect(session!.progressPct).toBe(50);
+    expect(session!.totalTokens).toBe(2000);
+    expect(session!.failedToolRuns).toBe(1);
+    expect(session!.updatedAt).toBe('2026-12-13T16:41:05Z');
+  });
+
+  it('falls back to update_focus when USER_INPUT is missing and handles malformed tool_calls args safely', () => {
+    const jsonl = [
+      JSON.stringify({
+        step_index: 2,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-13T16:42:00Z',
+        tool_calls: [
+          { name: 'update_focus', args: { focus: '"Verifying live browser UI"' } },
+          { name: 'update_steps', args: { steps: '{not valid json' } },
+          { name: 'read_file', args: { Path: '/Users/alice/my-app/web/main.ts' } },
+        ],
+      }),
+    ].join('\n');
+
+    const session = parseAntigravityTranscript(jsonl, 'conv-real-2', '/Users/alice/my-app');
+    expect(session).not.toBeNull();
+    expect(session!.summary).toBe('Verifying live browser UI');
+    expect(session!.workType).toBe('Reviewing');
+    expect(session!.editedFiles).toEqual([]);
+    expect(session!.parseWarnings).toBe(1);
+  });
+
+  it('attributes retry PLANNER_RESPONSE tokens to reworkTokens, supports replace_file_content, and ignores invalid tokens/timestamps', () => {
+    const jsonl = [
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        created_at: '2026-12-12T16:40:00Z',
+        content: '<USER_REQUEST>' + ' '.repeat(2000) + 'Fix bug in /Users/alice/my-app',
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: 'not-a-valid-date',
+        input_tokens: -1,
+        output_tokens: 1e309,
+        tool_calls: [
+          {
+            name: 'update_steps',
+            args: { steps: JSON.stringify([{ title: 'A', status: 'done' }, { title: 'B', status: 'pending' }]) },
+          },
+          {
+            name: 'write_file',
+            args: { Path: JSON.stringify('/Users/alice/.gemini/antigravity/brain/conv/walkthrough.md') },
+          },
+          {
+            name: 'replace_file_content',
+            args: { Path: JSON.stringify('/Users/alice/my-app/toString') },
+          },
+        ],
+      }),
+      JSON.stringify({
+        type: 'GENERIC',
+        status: 'ERROR',
+        created_at: '2026-12-12T16:41:00Z',
+        content: 'Command failed',
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: '2026-12-12T16:42:00Z',
+        input_tokens: 400,
+        output_tokens: 100,
+        tool_calls: [{ name: 'update_steps', args: { steps: '[]' } }],
+      }),
+    ].join('\n');
+
+    const session = parseAntigravityTranscript(jsonl, 'conv-hardened', '/Users/alice/my-app');
+    expect(session).not.toBeNull();
+    expect(session!.totalTokens).toBe(500);
+    expect(session!.reworkTokens).toBe(500);
+    expect(session!.failedToolRuns).toBe(1);
+    expect(session!.workType).toBe('Coding');
+    expect(session!.editedFiles).toEqual(['toString']);
+    expect(session!.fileEditCounts?.['toString']).toBe(1);
+    expect(session!.updatedAt).toBe('2026-12-12T16:42:00Z');
+    // Empty update_steps resets stepsProgressPct to fallback (100 for historical timestamp)
+    expect(session!.progressPct).toBe(100);
+  });
+
+  it('rejects SYSTEM_MESSAGE-only repo mentions and .. path traversal', () => {
+    const jsonl = [
+      JSON.stringify({
+        type: 'SYSTEM_MESSAGE',
+        source: 'SYSTEM_SDK',
+        created_at: '2026-12-13T16:40:00Z',
+        content: 'Active Workspaces: /Users/alice/my-app, /Users/alice/other-repo',
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: '2026-12-13T16:41:00Z',
+        tool_calls: [
+          {
+            name: 'edit_file',
+            args: { Path: JSON.stringify('/Users/alice/my-app/../other-repo/index.ts') },
+          },
+        ],
+      }),
+    ].join('\n');
+
+    expect(parseAntigravityTranscript(jsonl, 'conv-traversal', '/Users/alice/my-app')).toBeNull();
+  });
 });

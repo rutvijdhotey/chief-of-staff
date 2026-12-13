@@ -27,11 +27,15 @@ export function isQuestionText(text: string): boolean {
   );
 }
 
+export function isEditTool(toolName: string): boolean {
+  return /edit|write|replace/i.test(toolName);
+}
+
 export function inferWorkType(toolNames: string[], hasPendingQuestion: boolean): WorkType {
   if (hasPendingQuestion) return 'Blocked';
   const last = toolNames[toolNames.length - 1]?.toLowerCase() ?? '';
   if (last.includes('bash') || last.includes('command') || last.includes('test')) return 'Testing';
-  if (last.includes('edit') || last.includes('write')) return 'Coding';
+  if (isEditTool(last)) return 'Coding';
   if (
     last.includes('read') ||
     last.includes('grep') ||

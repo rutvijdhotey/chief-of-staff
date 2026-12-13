@@ -1,6 +1,6 @@
 # 01: Enrich Antigravity transcript parser for real JSONL schema
 
-**Plan:** [Post-Dogfood Polish Handoff](../../handoffs/2026-12-12-dogfood-polish-and-remote.md) · **D-rows:** None · **Status:** To do
+**Plan:** [Post-Dogfood Polish Handoff](../../handoffs/2026-12-12-dogfood-polish-and-remote.md) · **D-rows:** None · **Status:** Done
 **Blocked by:** None
 **Needs Rutvij:** No
 
@@ -12,9 +12,9 @@ Update `src/collectors/antigravity.ts` so `parseAntigravityTranscript` supports 
 - Detect `status === "ERROR"` for failed tool runs / rework tokens.
 
 ## Acceptance criteria
-- [ ] Real Antigravity `transcript.jsonl` entries populate meaningful `summary`, `ticket`, `editedFiles`, `workType`, `progressPct`, `totalTokens`, and `updatedAt` instead of generic `GENERAL Antigravity <id>`.
-- [ ] Legacy `{ role, text, toolCall, timestamp }` transcript format remains backward-compatible.
-- [ ] Malformed JSON, truncated lines, or non-JSON string args do not throw and increment `parseWarnings` cleanly.
-- [ ] Tests: `tests/collectors/antigravity.test.ts` covers real schema, `<USER_REQUEST>` stripping, `tool_calls` unquoting, `update_focus`/`update_steps`, and legacy compatibility; full `pnpm test` passes.
-- [ ] `security-reviewer` subagent run and findings fixed or reported.
-- [ ] Fresh `adversarial-reviewer` subagent run and findings fixed, rejected, or raised.
+- [x] Real Antigravity `transcript.jsonl` entries populate meaningful `summary`, `ticket`, `editedFiles`, `workType`, `progressPct`, `totalTokens`, and `updatedAt` instead of generic `GENERAL Antigravity <id>`.
+- [x] Legacy `{ role, text, toolCall, timestamp }` transcript format remains backward-compatible.
+- [x] Malformed JSON, truncated lines, or non-JSON string args do not throw and increment `parseWarnings` cleanly.
+- [x] Tests: `tests/collectors/antigravity.test.ts` covers real schema, `<USER_REQUEST>` stripping, `tool_calls` unquoting, `update_focus`/`update_steps`, and legacy compatibility; full `pnpm test` passes.
+- [x] `security-reviewer` subagent run and findings fixed or reported.
+- [x] Fresh `adversarial-reviewer` subagent run and findings fixed, rejected, or raised.
