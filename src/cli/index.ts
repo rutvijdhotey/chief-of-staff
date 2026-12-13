@@ -14,6 +14,7 @@ import {
 import { startCosServer } from '../server/http.js';
 import { runCosMcpServer } from '../mcp/server.js';
 import { installClaudeConfig, installClaudeSlashCommand, installMcpConfig } from './init.js';
+import { runTerminalCockpit } from './tui.js';
 
 const execFileAsync = promisify(execFile);
 const DAEMON_DIR = join(homedir(), '.cos-dash');
@@ -168,7 +169,9 @@ async function stopDaemon(): Promise<void> {
   await rm(DAEMON_FILE, { force: true });
 }
 
-async function openCockpit(repoPath: string): Promise<void> {
+async function ensureDaemonAndRegister(
+  repoPath: string,
+): Promise<{ state: DaemonState; canonicalRepo: string }> {
   const canonicalRepo = await resolveCanonicalDir(repoPath);
   if (!canonicalRepo) {
     throw new Error(`Repository path does not exist or is not a directory: ${repoPath}`);
@@ -220,18 +223,36 @@ async function openCockpit(repoPath: string): Promise<void> {
   }
 
   if (!state) {
-    console.error('Failed to start Chief of Staff daemon.');
-    process.exit(1);
+    throw new Error('Failed to start Chief of Staff daemon.');
   }
 
-  const targetUrl = `${state.url}/?repo=${encodeURIComponent(canonicalRepo)}`;
-  console.log(`Opening ${targetUrl}`);
+  return { state, canonicalRepo };
+}
+
+async function openUrlInBrowser(targetUrl: string): Promise<void> {
   const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
   try {
     await execFileAsync(opener, [targetUrl]);
   } catch {
-    // Headless environment: URL already printed
+    // Headless environment: caller handles fallback
   }
+}
+
+async function openCockpit(repoPath: string): Promise<void> {
+  const { state, canonicalRepo } = await ensureDaemonAndRegister(repoPath);
+  const targetUrl = `${state.url}/?repo=${encodeURIComponent(canonicalRepo)}`;
+  console.log(`Opening ${targetUrl}`);
+  await openUrlInBrowser(targetUrl);
+}
+
+async function watchCockpit(repoPath: string): Promise<void> {
+  const { state, canonicalRepo } = await ensureDaemonAndRegister(repoPath);
+  await runTerminalCockpit({
+    daemonUrl: state.url,
+    token: state.token,
+    initialRepo: canonicalRepo,
+    openBrowser: openUrlInBrowser,
+  });
 }
 
 async function relayHook(eventName: string, endpointArg?: string): Promise<void> {
@@ -322,6 +343,10 @@ async function main(): Promise<void> {
     case 'open':
       await openCockpit(repoPath);
       break;
+    case 'watch':
+    case 'tui':
+      await watchCockpit(repoPath);
+      break;
     case 'mcp':
       await runCosMcpServer(repoPath);
       break;
@@ -347,7 +372,7 @@ async function main(): Promise<void> {
       break;
     }
     default:
-      console.log('Usage: cos [brief|open|start|stop|init|mcp]');
+      console.log('Usage: cos [brief|watch|tui|open|start|stop|init|mcp]');
       break;
   }
 }
