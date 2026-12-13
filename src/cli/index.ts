@@ -6,6 +6,11 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { CosAggregator } from '../engine/aggregator.js';
+import {
+  loadRegisteredProjects,
+  resolveCanonicalDir,
+  saveRegisteredProjects,
+} from '../engine/registry.js';
 import { startCosServer } from '../server/http.js';
 import { runCosMcpServer } from '../mcp/server.js';
 import { installClaudeConfig, installMcpConfig } from './init.js';
@@ -13,6 +18,7 @@ import { installClaudeConfig, installMcpConfig } from './init.js';
 const execFileAsync = promisify(execFile);
 const DAEMON_DIR = join(homedir(), '.cos-dash');
 const DAEMON_FILE = join(DAEMON_DIR, 'daemon.json');
+const PROJECTS_FILE = join(DAEMON_DIR, 'projects.json');
 
 interface DaemonState {
   pid: number;
@@ -22,10 +28,46 @@ interface DaemonState {
   repoPath: string;
 }
 
+function isValidDaemonState(raw: unknown): raw is DaemonState {
+  if (!raw || typeof raw !== 'object') return false;
+  const s = raw as Record<string, unknown>;
+  if (
+    typeof s.pid !== 'number' ||
+    !Number.isInteger(s.pid) ||
+    s.pid <= 0 ||
+    typeof s.port !== 'number' ||
+    !Number.isInteger(s.port) ||
+    s.port < 1 ||
+    s.port > 65535 ||
+    typeof s.token !== 'string' ||
+    !s.token.trim() ||
+    typeof s.url !== 'string' ||
+    typeof s.repoPath !== 'string'
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(s.url);
+    return (
+      parsed.protocol === 'http:' &&
+      parsed.hostname === '127.0.0.1' &&
+      parsed.port === String(s.port) &&
+      parsed.pathname === '/' &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function readDaemonState(): Promise<DaemonState | null> {
   try {
     const raw = await readFile(DAEMON_FILE, 'utf8');
-    return JSON.parse(raw) as DaemonState;
+    const parsed: unknown = JSON.parse(raw);
+    return isValidDaemonState(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -65,7 +107,15 @@ async function printBrief(repoPath: string): Promise<void> {
 }
 
 async function startDaemon(repoPath: string, requestedPort = 4848): Promise<void> {
-  const agg = new CosAggregator({ projects: [repoPath] });
+  const canonicalRepo = await resolveCanonicalDir(repoPath);
+  if (!canonicalRepo) {
+    throw new Error(`Repository path does not exist or is not a directory: ${repoPath}`);
+  }
+  const persisted = await loadRegisteredProjects(PROJECTS_FILE);
+  const mergedProjects = Array.from(new Set([canonicalRepo, ...persisted]));
+  await saveRegisteredProjects(PROJECTS_FILE, mergedProjects);
+
+  const agg = new CosAggregator({ projects: mergedProjects, projectsFile: PROJECTS_FILE });
   let srv: Awaited<ReturnType<typeof startCosServer>> | null = null;
   let port = requestedPort;
 
@@ -91,7 +141,7 @@ async function startDaemon(repoPath: string, requestedPort = 4848): Promise<void
     port: srv.port,
     url: srv.url,
     token: srv.token,
-    repoPath,
+    repoPath: canonicalRepo,
   });
 
   console.log(`Chief of Staff cockpit running at ${srv.url}`);
@@ -119,9 +169,44 @@ async function stopDaemon(): Promise<void> {
 }
 
 async function openCockpit(repoPath: string): Promise<void> {
+  const canonicalRepo = await resolveCanonicalDir(repoPath);
+  if (!canonicalRepo) {
+    throw new Error(`Repository path does not exist or is not a directory: ${repoPath}`);
+  }
   let state = await readDaemonState();
-  if (!state || !isPidAlive(state.pid)) {
-    const child = spawn(process.execPath, [process.argv[1], 'start', '--repo', repoPath], {
+  let needsStart = !(state && isPidAlive(state.pid));
+
+  if (!needsStart && state) {
+    // Register current repo with the live daemon (D13)
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2000);
+    try {
+      const res = await fetch(`${state.url}/api/projects`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${state.token}`,
+        },
+        body: JSON.stringify({ repoPath: canonicalRepo }),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        console.error(
+          `Warning: could not register ${canonicalRepo} with running daemon (HTTP ${res.status}).`,
+        );
+      }
+    } catch {
+      // Stale daemon.json (e.g. reused PID or dead listener): spawn a fresh daemon
+      needsStart = true;
+      state = null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  if (needsStart) {
+    const child = spawn(process.execPath, [process.argv[1], 'start', '--repo', canonicalRepo], {
       detached: true,
       stdio: 'ignore',
     });
@@ -139,10 +224,11 @@ async function openCockpit(repoPath: string): Promise<void> {
     process.exit(1);
   }
 
-  console.log(`Opening ${state.url}`);
+  const targetUrl = `${state.url}/?repo=${encodeURIComponent(canonicalRepo)}`;
+  console.log(`Opening ${targetUrl}`);
   const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
   try {
-    await execFileAsync(opener, [state.url]);
+    await execFileAsync(opener, [targetUrl]);
   } catch {
     // Headless environment: URL already printed
   }
@@ -204,6 +290,7 @@ async function relayHook(eventName: string, endpointArg?: string): Promise<void>
         Authorization: `Bearer ${state.token}`,
       },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: controller.signal,
     });
   } catch {

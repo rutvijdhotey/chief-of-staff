@@ -279,7 +279,9 @@ async function boot(): Promise<void> {
     const data = (await projRes.json()) as { projects?: string[] };
     ui.projects = data.projects ?? [];
   }
-  const initialRepo = ui.projects[0];
+  const requestedRepo = new URLSearchParams(window.location.search).get('repo');
+  const initialRepo =
+    requestedRepo && ui.projects.includes(requestedRepo) ? requestedRepo : ui.projects[0];
   const snapRes = await fetch(
     initialRepo ? `/api/snapshot?repo=${encodeURIComponent(initialRepo)}` : '/api/snapshot',
     { headers: authHeaders },

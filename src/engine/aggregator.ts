@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import chokidar from 'chokidar';
@@ -15,29 +15,115 @@ import {
   detectStaleWork,
 } from './rework.js';
 import { computeNextMoves, DedupEngine } from './dedup.js';
+import {
+  MAX_REGISTERED_PROJECTS,
+  resolveCanonicalDir,
+  saveRegisteredProjects,
+} from './registry.js';
 import { sendSessionReply } from '../bridge/reply.js';
+
+function normalizeInitialProjectPath(p: string): string {
+  const resolved = resolve(p);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
 
 export interface CosAggregatorOptions {
   projects: string[];
+  projectsFile?: string;
   cacheDir?: string;
   staleHours?: number;
 }
 
 export class CosAggregator {
   private readonly projects: string[];
+  private readonly projectsFile?: string;
   private readonly cacheDir: string;
   private readonly staleHours: number;
   private readonly dedupEngines = new Map<string, DedupEngine>();
   private hookEvents: HookEvent[] = [];
+  private registryQueue: Promise<unknown> = Promise.resolve();
 
   constructor(opts: CosAggregatorOptions) {
-    this.projects = opts.projects.map((p) => resolve(p));
+    this.projects = Array.from(new Set(opts.projects.map(normalizeInitialProjectPath)));
+    this.projectsFile = opts.projectsFile;
     this.cacheDir = opts.cacheDir ?? join(homedir(), '.cos-dash');
     this.staleHours = opts.staleHours ?? 16;
   }
 
+  private enqueueRegistryOp<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.registryQueue.then(fn, fn);
+    this.registryQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   listProjects(): string[] {
     return [...this.projects];
+  }
+
+  async registerProject(
+    repoPath: string,
+  ): Promise<{ ok: boolean; repoPath?: string; projects: string[]; error?: string }> {
+    return this.enqueueRegistryOp(async () => {
+      const canonical = await resolveCanonicalDir(repoPath);
+      if (!canonical) {
+        return {
+          ok: false,
+          projects: this.listProjects(),
+          error: 'Path does not exist or is not a directory',
+        };
+      }
+      if (!this.projects.includes(canonical)) {
+        if (this.projects.length >= MAX_REGISTERED_PROJECTS) {
+          return {
+            ok: false,
+            projects: this.listProjects(),
+            error: `Maximum registered projects reached (${MAX_REGISTERED_PROJECTS})`,
+          };
+        }
+        const nextProjects = [...this.projects, canonical];
+        if (this.projectsFile) {
+          await saveRegisteredProjects(this.projectsFile, nextProjects);
+        }
+        this.projects.push(canonical);
+      }
+      return { ok: true, repoPath: canonical, projects: this.listProjects() };
+    });
+  }
+
+  async unregisterProject(
+    repoPath: string,
+  ): Promise<{ ok: boolean; repoPath?: string; projects: string[]; error?: string }> {
+    return this.enqueueRegistryOp(async () => {
+      if (!repoPath || typeof repoPath !== 'string') {
+        return { ok: false, projects: this.listProjects(), error: 'Missing repoPath' };
+      }
+      const canonical = (await resolveCanonicalDir(repoPath)) ?? resolve(repoPath);
+      const idx = this.projects.indexOf(canonical);
+      if (idx < 0) {
+        return { ok: false, projects: this.listProjects(), error: 'Project is not registered' };
+      }
+      if (this.projects.length <= 1) {
+        return {
+          ok: false,
+          projects: this.listProjects(),
+          error: 'Cannot remove the last registered project',
+        };
+      }
+      const nextProjects = this.projects.filter((_, i) => i !== idx);
+      if (this.projectsFile) {
+        await saveRegisteredProjects(this.projectsFile, nextProjects);
+      }
+      this.projects.splice(idx, 1);
+      this.dedupEngines.delete(canonical);
+      return { ok: true, repoPath: canonical, projects: this.listProjects() };
+    });
   }
 
   private getDedupEngine(repoPath: string): DedupEngine {

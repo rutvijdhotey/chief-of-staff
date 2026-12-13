@@ -5,6 +5,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HookEvent, ToolKind } from '../types.js';
 import type { CosAggregator } from '../engine/aggregator.js';
+import { resolveCanonicalDir } from '../engine/registry.js';
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -68,14 +69,29 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   });
 }
 
-function resolveAllowedRepo(
+async function readJsonBodyOrReply(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<Record<string, unknown> | null> {
+  try {
+    return await readJsonBody(req);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Invalid body';
+    sendJson(res, msg === 'PAYLOAD_TOO_LARGE' ? 413 : 400, { error: msg });
+    return null;
+  }
+}
+
+async function resolveAllowedRepo(
   requested: string | null,
   aggregator: CosAggregator,
-): string | null {
+): Promise<string | null> {
   const allowed = aggregator.listProjects();
   if (!requested) return allowed[0] ?? null;
-  const target = resolve(requested);
-  return allowed.includes(target) ? target : null;
+  const canonical = (await resolveCanonicalDir(requested)) ?? resolve(requested);
+  if (allowed.includes(canonical)) return canonical;
+  const resolved = resolve(requested);
+  return allowed.includes(resolved) ? resolved : null;
 }
 
 export async function startCosServer(opts: {
@@ -95,7 +111,7 @@ export async function startCosServer(opts: {
     '../../dist/web',
   );
   const webDistDir = resolve(opts.webDistDir ?? defaultWebDist);
-  const sseClients = new Set<{ res: ServerResponse; repoPath: string }>();
+  const sseClients = new Set<{ res: ServerResponse; repoPath: string; cleanup: () => void }>();
   const repoWatchers = new Map<string, { refs: number; unwatch: () => void }>();
 
   let boundPort = opts.port ?? 4848;
@@ -132,9 +148,10 @@ export async function startCosServer(opts: {
   };
 
   const broadcastSnapshots = async (repoPath?: string) => {
+    const allowed = new Set(opts.aggregator.listProjects());
     const targetRepos = new Set<string>();
     for (const client of sseClients) {
-      if (!repoPath || client.repoPath === repoPath) {
+      if (allowed.has(client.repoPath) && (!repoPath || client.repoPath === repoPath)) {
         targetRepos.add(client.repoPath);
       }
     }
@@ -198,13 +215,61 @@ export async function startCosServer(opts: {
       return;
     }
 
+    // POST /api/projects (authenticated, register a local directory per D13)
+    if (method === 'POST' && pathname === '/api/projects') {
+      if (!checkMutationAuth(req, res)) return;
+      const body = await readJsonBodyOrReply(req, res);
+      if (!body) return;
+      const rawPath =
+        typeof body.repoPath === 'string'
+          ? body.repoPath
+          : typeof body.repo === 'string'
+            ? body.repo
+            : '';
+      const result = await opts.aggregator.registerProject(rawPath);
+      if (!result.ok) {
+        sendJson(res, 400, { error: result.error ?? 'Invalid repoPath', projects: result.projects });
+        return;
+      }
+      sendJson(res, 200, result);
+      return;
+    }
+
+    // DELETE /api/projects (authenticated, unregister a repo per D13)
+    if (method === 'DELETE' && pathname === '/api/projects') {
+      if (!checkMutationAuth(req, res)) return;
+      const body = await readJsonBodyOrReply(req, res);
+      if (!body) return;
+      const rawPath =
+        typeof body.repoPath === 'string'
+          ? body.repoPath
+          : typeof body.repo === 'string'
+            ? body.repo
+            : (urlObj.searchParams.get('repo') ?? '');
+      const result = await opts.aggregator.unregisterProject(rawPath);
+      if (!result.ok) {
+        sendJson(res, 400, { error: result.error ?? 'Unable to remove project', projects: result.projects });
+        return;
+      }
+      if (result.repoPath) {
+        for (const client of [...sseClients]) {
+          if (client.repoPath === result.repoPath) {
+            client.cleanup();
+            if (!client.res.writableEnded) client.res.end();
+          }
+        }
+      }
+      sendJson(res, 200, result);
+      return;
+    }
+
     // GET /api/snapshot (authenticated)
     if (method === 'GET' && pathname === '/api/snapshot') {
       if (!hasValidBearerToken(req)) {
         sendJson(res, 401, { error: 'Unauthorized: missing or invalid bearer token' });
         return;
       }
-      const repoPath = resolveAllowedRepo(urlObj.searchParams.get('repo'), opts.aggregator);
+      const repoPath = await resolveAllowedRepo(urlObj.searchParams.get('repo'), opts.aggregator);
       if (!repoPath) {
         sendJson(res, 400, { error: 'Unknown or disallowed repo path' });
         return;
@@ -220,7 +285,7 @@ export async function startCosServer(opts: {
         sendJson(res, 403, { error: 'Forbidden: cross-origin SSE blocked' });
         return;
       }
-      const repoPath = resolveAllowedRepo(urlObj.searchParams.get('repo'), opts.aggregator);
+      const repoPath = await resolveAllowedRepo(urlObj.searchParams.get('repo'), opts.aggregator);
       if (!repoPath) {
         sendJson(res, 400, { error: 'Unknown or disallowed repo path' });
         return;
@@ -231,24 +296,30 @@ export async function startCosServer(opts: {
         Connection: 'keep-alive',
         'X-Content-Type-Options': 'nosniff',
       });
-      const client = { res, repoPath };
-      sseClients.add(client);
       const releaseWatcher = acquireRepoWatcher(repoPath);
 
       const heartbeat = setInterval(() => {
         if (!res.writableEnded) res.write(': ping\n\n');
       }, 25_000);
 
-      const cleanup = () => {
-        clearInterval(heartbeat);
-        releaseWatcher();
-        sseClients.delete(client);
+      let cleaned = false;
+      const client: { res: ServerResponse; repoPath: string; cleanup: () => void } = {
+        res,
+        repoPath,
+        cleanup: () => {
+          if (cleaned) return;
+          cleaned = true;
+          clearInterval(heartbeat);
+          releaseWatcher();
+          sseClients.delete(client);
+        },
       };
-      req.on('close', cleanup);
+      sseClients.add(client);
+      req.on('close', client.cleanup);
 
       const snap = await opts.aggregator.getSnapshot(repoPath);
       if (req.destroyed || res.writableEnded) {
-        cleanup();
+        client.cleanup();
         return;
       }
       res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`);
@@ -259,16 +330,10 @@ export async function startCosServer(opts: {
     if (method === 'POST') {
       if (!checkMutationAuth(req, res)) return;
 
-      let body: Record<string, unknown>;
-      try {
-        body = await readJsonBody(req);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Invalid body';
-        sendJson(res, msg === 'PAYLOAD_TOO_LARGE' ? 413 : 400, { error: msg });
-        return;
-      }
+      const body = await readJsonBodyOrReply(req, res);
+      if (!body) return;
 
-      const repoPath = resolveAllowedRepo(
+      const repoPath = await resolveAllowedRepo(
         typeof body.repo === 'string' ? body.repo : urlObj.searchParams.get('repo'),
         opts.aggregator,
       );

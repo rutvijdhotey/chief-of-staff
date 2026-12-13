@@ -1,6 +1,6 @@
 # 01: Multi-repo registry + POST/DELETE /api/projects + cos open auto-register
 
-**Plan:** D13 (`docs/ARCHITECTURE.md` §1) · **D-rows:** D2, D12, D13 · **Status:** To do
+**Plan:** D13 (`docs/ARCHITECTURE.md` §1) · **D-rows:** D2, D12, D13 · **Status:** Done
 **Blocked by:** None
 **Needs Rutvij:** No
 
@@ -12,16 +12,16 @@
 - Update `web/main.ts` to honor `?repo=` on initial load when present in `projects`.
 
 ## Acceptance criteria
-- [ ] `POST /api/projects` registers a valid directory (canonical realpath), persists to `projects.json` (`0600`), and returns `{ ok: true, repoPath, projects }`.
-- [ ] `DELETE /api/projects` unregisters a repo path (refusing to remove the last remaining project or handling empty cleanly) and updates `projects.json`.
-- [ ] `cos start` restores persisted projects (filtering out deleted directories) and merges the initial `--repo`.
-- [ ] `cos open` registers the current repo with an already-running daemon without restarting it and opens `/?repo=<encoded>`.
-- [ ] `web/main.ts` selects the `?repo=` query parameter on load if it is in the project list.
-- [ ] Tests: `tests/server/http.test.ts` + registry unit tests pass (`pnpm test`).
-- [ ] Failure cases:
+- [x] `POST /api/projects` registers a valid directory (canonical realpath), persists to `projects.json` (`0600`), and returns `{ ok: true, repoPath, projects }`.
+- [x] `DELETE /api/projects` unregisters a repo path (refusing to remove the last remaining project or handling empty cleanly) and updates `projects.json`.
+- [x] `cos start` restores persisted projects (filtering out deleted directories) and merges the initial `--repo`.
+- [x] `cos open` registers the current repo with an already-running daemon without restarting it and opens `/?repo=<encoded>`.
+- [x] `web/main.ts` selects the `?repo=` query parameter on load if it is in the project list.
+- [x] Tests: `tests/server/http.test.ts` + registry unit tests pass (`pnpm test`).
+- [x] Failure cases:
   - Missing/invalid bearer token or cross-origin `Origin` on `POST`/`DELETE /api/projects` -> 401/403, no state change.
   - Non-existent path or regular file (not directory) on `POST /api/projects` -> 400, no state change.
   - Corrupt or missing `projects.json` -> recovers cleanly to `[]` without crashing daemon startup.
   - Atomic temp-file write (`0600` + rename) prevents partial `projects.json` on mid-write crash.
-- [ ] `security-reviewer` subagent run and findings fixed or reported.
-- [ ] Fresh `adversarial-reviewer` subagent run and findings fixed, rejected, or raised.
+- [x] `security-reviewer` subagent run and findings fixed or reported.
+- [x] Fresh `adversarial-reviewer` subagent run and findings fixed, rejected, or raised.
