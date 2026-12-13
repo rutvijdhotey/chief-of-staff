@@ -183,7 +183,11 @@ export class CosAggregator {
       sessions,
     });
 
-    const { alerts: collisionAlerts, collidingFiles } = detectCollisions(sessions);
+    const {
+      alerts: collisionAlerts,
+      collidingFiles,
+      collidingSessionIds,
+    } = detectCollisions(sessions);
     const staleAlerts = detectStaleWork({
       openPrs: prData.open,
       lastCommitIso: gitState.lastCommitIso,
@@ -198,7 +202,7 @@ export class CosAggregator {
     });
 
     const telemetry = computeEfficiency(sessions, prData.merged.length);
-    const agents = buildAgentTasks(sessions, collidingFiles);
+    const agents = buildAgentTasks(sessions, collidingFiles, collidingSessionIds);
 
     const scopedHooks = this.hookEvents.filter(
       (ev) => !ev.repoPath || resolve(ev.repoPath) === target,

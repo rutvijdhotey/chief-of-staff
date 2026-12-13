@@ -166,6 +166,7 @@ export interface RawSession {
   active: boolean;
   editedFiles: string[];
   fileEditCounts?: Record<string, number>;
+  fileLastEditedAt?: Record<string, number>;
   totalTokens: number;
   reworkTokens?: number;
   failedToolRuns: number;

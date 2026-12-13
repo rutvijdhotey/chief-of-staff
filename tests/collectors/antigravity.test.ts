@@ -259,4 +259,38 @@ describe('antigravity collector', () => {
 
     expect(parseAntigravityTranscript(jsonl, 'conv-traversal', '/Users/alice/my-app')).toBeNull();
   });
+
+  it('records per-file fileLastEditedAt timestamps from edit tool calls', () => {
+    const t1 = '2026-12-13T11:00:00Z';
+    const t2 = '2026-12-13T11:20:00Z';
+    const jsonl = [
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: t1,
+        tool_calls: [
+          {
+            name: 'edit_file',
+            args: { Path: JSON.stringify('/Users/alice/my-app/docs/TRACKER.md') },
+          },
+        ],
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: t2,
+        tool_calls: [
+          {
+            name: 'write_file',
+            args: { Path: JSON.stringify('/Users/alice/my-app/web/styles.css') },
+          },
+        ],
+      }),
+    ].join('\n');
+
+    const session = parseAntigravityTranscript(jsonl, 'conv-ts', '/Users/alice/my-app');
+    expect(session).not.toBeNull();
+    expect(session!.fileLastEditedAt?.['docs/TRACKER.md']).toBe(Date.parse(t1));
+    expect(session!.fileLastEditedAt?.['web/styles.css']).toBe(Date.parse(t2));
+  });
 });
