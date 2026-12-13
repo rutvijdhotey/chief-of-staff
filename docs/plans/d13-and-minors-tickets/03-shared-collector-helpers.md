@@ -1,6 +1,6 @@
 # 03: Extract shared collector helpers
 
-**Plan:** v1 deferred minors (`docs/TRACKER.md` §6) · **D-rows:** D3 · **Status:** To do
+**Plan:** v1 deferred minors (`docs/TRACKER.md` §6) · **D-rows:** D3 · **Status:** Done
 **Blocked by:** None
 **Needs Rutvij:** No
 
@@ -9,6 +9,6 @@
 - Update `src/collectors/claude.ts` and `src/collectors/antigravity.ts` to import these helpers from `./shared.js` with zero behavior change.
 
 ## Acceptance criteria
-- [ ] Duplicated helper definitions removed from `src/collectors/claude.ts` and `src/collectors/antigravity.ts`.
-- [ ] `src/collectors/shared.ts` exports all four helpers with clean TypeScript types.
-- [ ] Tests: `tests/collectors/claude.test.ts`, `tests/collectors/antigravity.test.ts`, and `npx tsc --noEmit` pass.
+- [x] Duplicated helper definitions removed from `src/collectors/claude.ts` and `src/collectors/antigravity.ts`.
+- [x] `src/collectors/shared.ts` exports all four helpers with clean TypeScript types.
+- [x] Tests: `tests/collectors/claude.test.ts`, `tests/collectors/antigravity.test.ts`, and `npx tsc --noEmit` pass.

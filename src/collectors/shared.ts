@@ -1,0 +1,44 @@
+import { isAbsolute, relative } from 'node:path';
+import type { WorkType } from '../types.js';
+
+export function normalizeFilePath(filePath: string, repoPath?: string): string {
+  if (!repoPath || !isAbsolute(filePath)) return filePath;
+  const rel = relative(repoPath, filePath);
+  return rel.startsWith('..') ? filePath : rel;
+}
+
+export function extractTicket(text: string): string | undefined {
+  const match = text.match(/\b([A-Z]{1,6}-\d+|#\d+|T-\d+|D\d+)\b/);
+  return match?.[1];
+}
+
+export function isQuestionText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (trimmed.endsWith('?')) return true;
+  const lines = trimmed
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const lastLine = lines[lines.length - 1] ?? '';
+  if (lastLine.endsWith('?')) return true;
+  return /\b(should we|would you like|do you want|please confirm|approve|which option)\b/i.test(
+    lastLine,
+  );
+}
+
+export function inferWorkType(toolNames: string[], hasPendingQuestion: boolean): WorkType {
+  if (hasPendingQuestion) return 'Blocked';
+  const last = toolNames[toolNames.length - 1]?.toLowerCase() ?? '';
+  if (last.includes('bash') || last.includes('command') || last.includes('test')) return 'Testing';
+  if (last.includes('edit') || last.includes('write')) return 'Coding';
+  if (
+    last.includes('read') ||
+    last.includes('grep') ||
+    last.includes('glob') ||
+    last.includes('find')
+  ) {
+    return 'Reviewing';
+  }
+  return 'Planning';
+}
