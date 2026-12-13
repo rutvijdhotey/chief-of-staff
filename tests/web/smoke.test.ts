@@ -118,6 +118,18 @@ describe('Variant C web UI renderer', () => {
     expect(html).toContain('Auto-resolved (1)');
     expect(html).toContain('GitHub ↗');
     expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).not.toContain('vc-shell term-empty');
+
+    const emptyHtml = renderCockpitHtml(
+      { ...snap, needsMe: [] },
+      {
+        projects: ['/tmp/chief-of-staff'],
+        selectedItemId: null,
+        cmdFilter: '',
+        mergeConfirmId: null,
+      },
+    );
+    expect(emptyHtml).toContain('vc-shell term-empty');
   });
 
   it('syncs ?repo= query param while preserving other params and hash', () => {

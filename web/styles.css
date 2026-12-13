@@ -148,6 +148,15 @@ a:hover { text-decoration: underline; }
   height: 100vh;
   overflow: hidden;
 }
+.vc-shell.term-empty {
+  grid-template-rows: 46px 1fr 40px;
+}
+.vc-shell.term-empty .terminal-log {
+  padding: 6px 14px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .vc-top {
   display: flex;
   align-items: center;

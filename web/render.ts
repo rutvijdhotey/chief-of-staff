@@ -261,7 +261,7 @@ export function renderCockpitHtml(
       </div>`;
 
   return `
-  <div class="vc-shell">
+  <div class="vc-shell${selected ? '' : ' term-empty'}">
     <header class="vc-top">
       <span class="vc-brand">cos://</span>
       <select class="project-select" id="projectSelect" aria-label="Active project">${projectOptions}</select>
