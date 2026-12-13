@@ -3,11 +3,11 @@
 ## 1. Current phase
 
 **Phase:** v1 + D13 Live & Dogfooded on `main` (Post-Dogfood Polish)
-**Next free IDs:** Decision `D14`, Idea `F6`
+**Next free IDs:** Decision `D15`, Idea `F6`
 
 ## 2. Documents
 
-- `docs/ARCHITECTURE.md` — architecture decisions (`D1`–`D13`) and system overview
+- `docs/ARCHITECTURE.md` — architecture decisions (`D1`–`D14`) and system overview
 - `docs/REQUIREMENTS.md` — functional (`FR-*`) and non-functional (`NFR-*`) requirements
 - `docs/FUTURE-IDEAS.md` — parked out-of-scope ideas (`F1`–`F5`)
 - `docs/specs/2026-12-12-chief-of-staff-dashboard-design.md` — approved full design spec
@@ -21,7 +21,7 @@ None.
 
 ## 4. Decided
 
-Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13. See `docs/ARCHITECTURE.md` §1 for full details.
+Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14. See `docs/ARCHITECTURE.md` §1 for full details.
 
 ## 5. Plans
 
@@ -30,10 +30,11 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13. See `docs/ARCHI
 | `docs/plans/2026-12-12-chief-of-staff-dashboard.md` | `main` (merged from `build/cos-v1`) | Done (Tasks 1–8, browser verified, security + adversarial reviews fixed) | Executed inline (`executing-plans`) |
 | `docs/plans/d13-and-minors-tickets/README.md` | `main` (merged from `feat/d13-and-minors`) | Done (Tickets 01–04, 37/37 tests passing, security + adversarial reviews passed) | 4/4 Done |
 | `docs/plans/dogfood-polish-tickets/README.md` | `main` (merged from `feat/dogfood-polish`) | Done (Tickets 01–03, 42/42 tests passing, security + adversarial reviews fixed, browser verified) | 3/3 Done |
+| `docs/plans/terminal-cockpit-tickets/README.md` | `feat/terminal-cockpit` | In review (PR #2 — Tickets 01–02 Done, 58/58 tests passing, security + adversarial reviews fixed, live PTY verified) | 2/2 Done |
 
 ## 6. Next actions
 
-- [ ] Review & merge PR #1 (`fix/narrow-table-wrap` → `main`, https://github.com/rutvijdhotey/chief-of-staff/pull/1) for narrow-viewport Active Agents table word-wrap polish, then rebuild (`tsc && vite build`) on `main` (handoff: `docs/handoffs/2026-12-13-merge-narrow-table-pr.md`).
+- [ ] Dogfood `cos watch` / `cos tui` side-by-side with `cos open`, merge PR #2 (`feat/terminal-cockpit` → `main`, https://github.com/rutvijdhotey/chief-of-staff/pull/2), pull `main` + rebuild (`tsc && vite build`), and pick next slice (handoff: `docs/handoffs/2026-12-13-terminal-cockpit-pr.md`).
 
 ## Changelog
 
@@ -45,3 +46,5 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13. See `docs/ARCHI
 | 2026-12-12 | Merged `build/cos-v1` and `feat/d13-and-minors` (Tickets 01–04: D13 registry + `/api/projects`, `ghMilestones` + Antigravity brain watcher, shared collector helpers, `/cos` Claude Code slash command) into `main` (37/37 tests, security + adversarial reviews passed); linked `/opt/homebrew/bin/cos`, ran `cos init`, and browser-dogfooded multi-repo switching (`Harness` ↔ `chief-of-staff`). |
 | 2026-12-13 | Completed Post-Dogfood Polish Tickets 01–03 on `feat/dogfood-polish`: parsed real Antigravity `transcript.jsonl` schema (`USER_INPUT`, `PLANNER_RESPONSE`, `tool_calls`, `update_focus`, `update_steps`, retry `reworkTokens`) and fixed all 3 security + 7 adversarial review findings; synced `?repo=` via `history.replaceState`; compacted empty docked reply pane to 40px (42/42 tests passing, `tsc` + `vite build` clean, live browser verified at `http://127.0.0.1:4848`). |
 | 2026-12-13 | Merged `feat/dogfood-polish` into `main`, rebuilt `/opt/homebrew/bin/cos` (42/42 tests passing), created private GitHub remote `rutvijdhotey/chief-of-staff` (`origin/main`), and opened `fix/narrow-table-wrap` to prevent narrow-viewport Active Agents table overflow (`web/styles.css`). |
+| 2026-12-13 | D14: Decided read-only live terminal cockpit (cos watch / cos tui) with zero new deps alongside interactive browser cockpit (cos open). |
+| 2026-12-13 | Implemented D14 Tickets 01–02 on `feat/terminal-cockpit` (`src/cli/tui-render.ts`, `src/cli/tui.ts`, `src/cli/index.ts`), fixed all 2 security + 6 adversarial review findings, verified 58/58 tests + live PTY `cos watch`, and opened PR #2. |
