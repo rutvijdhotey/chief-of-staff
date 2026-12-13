@@ -1,0 +1,30 @@
+{
+  "name": "chief-of-staff",
+  "version": "0.1.0",
+  "description": "Local, zero-config Chief of Staff plugin and Variant C Terminal Cockpit dashboard for Claude Code and Antigravity.",
+  "type": "module",
+  "bin": {
+    "cos": "./dist/cli/index.js"
+  },
+  "scripts": {
+    "build:server": "tsc -p tsconfig.json",
+    "build:web": "vite build",
+    "build": "pnpm build:server && pnpm build:web",
+    "test": "vitest run",
+    "dev": "tsx src/cli/index.ts"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "chokidar": "^4.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.3"
+  }
+}

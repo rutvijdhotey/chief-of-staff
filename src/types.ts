@@ -1,0 +1,185 @@
+export type ToolKind = 'claude' | 'agy';
+
+export type NeedsMeKind =
+  | 'Decision'
+  | 'Plan Approval'
+  | 'Thrash Escalation'
+  | 'Permission'
+  | 'Restored';
+
+export type WorkType =
+  | 'Planning'
+  | 'Coding'
+  | 'Testing'
+  | 'Reviewing'
+  | 'Blocked';
+
+export type CiStatus = 'pass' | 'fail' | 'pending';
+
+export interface NeedsMeItem {
+  id: string;
+  kind: NeedsMeKind;
+  tool: ToolKind;
+  sessionId: string;
+  sessionName: string;
+  ticket: string;
+  title: string;
+  age: string;
+  updatedAt: string;
+  quickReplies: string[];
+  logTail: string[];
+  deepLink?: string;
+}
+
+export interface AutoResolvedItem {
+  id: string;
+  kind: NeedsMeKind;
+  tool: ToolKind;
+  sessionId: string;
+  sessionName: string;
+  ticket: string;
+  title: string;
+  reason: string;
+  age: string;
+  updatedAt: string;
+}
+
+export interface PrItem {
+  id: string;
+  num: number;
+  title: string;
+  branch: string;
+  diff: string;
+  ci: CiStatus;
+  ciText: string;
+  summary: string;
+  age: string;
+  updatedAt?: string;
+  url: string;
+}
+
+export interface MergedPrItem {
+  id: string;
+  num: number;
+  title: string;
+  mergedAt: string;
+  summary: string;
+  url?: string;
+}
+
+export interface AgentTask {
+  id: string;
+  name: string;
+  tool: ToolKind;
+  ticket: string;
+  summary: string;
+  file: string;
+  collision: boolean;
+  workType: WorkType;
+  progressPct: number;
+  updatedAt: string;
+}
+
+export interface ThrashCallout {
+  id: string;
+  sessionId: string;
+  sessionName: string;
+  file: string;
+  detail: string;
+  reworkTokens: number;
+}
+
+export interface EfficiencyTelemetry {
+  spend24h: string;
+  tokens24h: string;
+  claudeSpend: string;
+  agySpend: string;
+  costPerPr: string;
+  costDelta: string;
+  efficiencyPct: number;
+  reworkPct: number;
+  thrashCallouts: ThrashCallout[];
+}
+
+export interface AlertItem {
+  id: string;
+  kind: 'Collision' | 'Stale';
+  severity: 'red' | 'amber';
+  title: string;
+  detail: string;
+  targetId?: string;
+}
+
+export interface PhaseProgress {
+  name: string;
+  pct: number;
+  done: number;
+  total: number;
+  current?: boolean;
+}
+
+export interface ProjectProgress {
+  overallPct: number;
+  ticketsDone: number;
+  ticketsTotal: number;
+  sourceOfTruth: string;
+  paceEta?: string;
+  phases: PhaseProgress[];
+}
+
+export interface ExecutiveMove {
+  label: string;
+  type: 'pr' | 'nm' | 'alert';
+  id: string;
+}
+
+export interface HookEvent {
+  id: string;
+  event: 'PermissionRequest' | 'Notification' | 'Stop';
+  tool: ToolKind;
+  sessionId: string;
+  repoPath?: string;
+  message: string;
+  timestamp: string;
+  command?: string;
+}
+
+export interface RawSession {
+  id: string;
+  name: string;
+  tool: ToolKind;
+  active: boolean;
+  editedFiles: string[];
+  fileEditCounts?: Record<string, number>;
+  totalTokens: number;
+  reworkTokens?: number;
+  failedToolRuns: number;
+  pendingQuestion?: string;
+  recentUserAnswers?: string[];
+  ticket?: string;
+  summary?: string;
+  workType?: WorkType;
+  progressPct?: number;
+  log: string[];
+  parseWarnings: number;
+  updatedAt: string;
+  filePath?: string;
+  deepLink?: string;
+}
+
+export interface ProjectSnapshot {
+  project: string;
+  repoPath: string;
+  branch: string;
+  generatedAt: string;
+  ghAvailable: boolean;
+  needsMe: NeedsMeItem[];
+  autoResolved: AutoResolvedItem[];
+  prsOpen: PrItem[];
+  prsMerged: MergedPrItem[];
+  agents: AgentTask[];
+  alerts: AlertItem[];
+  moves: ExecutiveMove[];
+  progress: ProjectProgress;
+  telemetry: EfficiencyTelemetry;
+}
