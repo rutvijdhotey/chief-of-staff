@@ -44,6 +44,23 @@ describe('antigravity collector', () => {
     expect(parseAntigravityTranscript(jsonl, 'conv-other', '/Users/alice/my-app')).toBeNull();
   });
 
+  it('returns null when transcript only references a sibling repo with shared prefix', () => {
+    const jsonl = [
+      JSON.stringify({
+        role: 'user',
+        text: 'Working in /Users/alice/app-v2',
+        timestamp: '2026-12-12T11:00:00Z',
+      }),
+      JSON.stringify({
+        role: 'model',
+        toolCall: { name: 'edit_file', args: { Path: '/Users/alice/app-v2/src/index.ts' } },
+        timestamp: '2026-12-12T11:01:00Z',
+      }),
+      'null',
+    ].join('\n');
+    expect(parseAntigravityTranscript(jsonl, 'conv-sibling', '/Users/alice/app')).toBeNull();
+  });
+
   it('returns empty array gracefully when ANTIGRAVITY_LS_ADDRESS is unset or unreachable', async () => {
     const prev = process.env.ANTIGRAVITY_LS_ADDRESS;
     delete process.env.ANTIGRAVITY_LS_ADDRESS;

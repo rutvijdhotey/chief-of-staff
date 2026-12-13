@@ -1,8 +1,9 @@
 import type { ProjectSnapshot } from '../src/types.js';
 import { renderCockpitHtml, type CockpitUiState } from './render.js';
 
-const token =
-  document.querySelector('meta[name="cos-token"]')?.getAttribute('content') ?? '';
+const tokenMeta = document.querySelector('meta[name="cos-token"]');
+const token = tokenMeta?.getAttribute('content') ?? '';
+tokenMeta?.remove();
 
 let snapshot: ProjectSnapshot | null = null;
 let eventSource: EventSource | null = null;
@@ -39,10 +40,32 @@ function render(): void {
   if (!snapshot) return;
   const app = document.getElementById('app');
   if (!app) return;
+
+  // Preserve in-progress reply draft, focus, and audit tray open state across SSE refreshes
+  const prevReply = document.getElementById('termReplyInput') as HTMLInputElement | null;
+  const savedReplyValue = prevReply?.value ?? '';
+  const replyWasFocused = document.activeElement === prevReply;
+  const savedReplyPos = prevReply?.selectionStart ?? savedReplyValue.length;
+  const auditWasOpen = Boolean(document.querySelector<HTMLDetailsElement>('details.audit-tray')?.open);
+
   if (!snapshot.needsMe.some((x) => x.id === ui.selectedItemId)) {
     ui.selectedItemId = snapshot.needsMe[0]?.id ?? null;
   }
   app.innerHTML = renderCockpitHtml(snapshot, ui);
+
+  if (auditWasOpen) {
+    const tray = document.querySelector<HTMLDetailsElement>('details.audit-tray');
+    if (tray) tray.open = true;
+  }
+  const nextReply = document.getElementById('termReplyInput') as HTMLInputElement | null;
+  if (nextReply && savedReplyValue) {
+    nextReply.value = savedReplyValue;
+    if (replyWasFocused) {
+      nextReply.focus();
+      nextReply.setSelectionRange(savedReplyPos, savedReplyPos);
+    }
+  }
+
   bindEvents();
 }
 
@@ -160,7 +183,12 @@ function bindEvents(): void {
         setTimeout(() => document.getElementById('termReplyInput')?.focus(), 20);
       } else if (type === 'pr' && id && snapshot) {
         const pr = snapshot.prsOpen.find((p) => p.id === id);
-        if (pr) void handleMerge(pr.num, pr.ci, pr.id);
+        if (pr) {
+          const btn = document.querySelector<HTMLElement>(`[data-merge-id="${CSS.escape(pr.id)}"]`);
+          btn?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          btn?.focus();
+          showToast(`Focused PR #${pr.num} — click Merge to squash-merge`);
+        }
       }
     });
   });
@@ -245,7 +273,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 async function boot(): Promise<void> {
-  const projRes = await fetch('/api/projects');
+  const authHeaders = { Authorization: `Bearer ${token}` };
+  const projRes = await fetch('/api/projects', { headers: authHeaders });
   if (projRes.ok) {
     const data = (await projRes.json()) as { projects?: string[] };
     ui.projects = data.projects ?? [];
@@ -253,6 +282,7 @@ async function boot(): Promise<void> {
   const initialRepo = ui.projects[0];
   const snapRes = await fetch(
     initialRepo ? `/api/snapshot?repo=${encodeURIComponent(initialRepo)}` : '/api/snapshot',
+    { headers: authHeaders },
   );
   if (snapRes.ok) {
     snapshot = (await snapRes.json()) as ProjectSnapshot;

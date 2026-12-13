@@ -85,4 +85,35 @@ describe('rework & collision engine', () => {
     });
     expect(alerts.some((a) => a.kind === 'Stale')).toBe(true);
   });
+
+  it('excludes sessions older than 24h from spend24h and tokens24h', () => {
+    const now = new Date('2026-12-12T20:00:00Z');
+    const oldSession = {
+      id: 'old',
+      name: 'claude-old',
+      tool: 'claude' as const,
+      active: false,
+      editedFiles: [],
+      totalTokens: 1_000_000,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-10T10:00:00Z',
+    };
+    const recentSession = {
+      id: 'new',
+      name: 'claude-new',
+      tool: 'claude' as const,
+      active: true,
+      editedFiles: [],
+      totalTokens: 100_000,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-12T18:00:00Z',
+    };
+    const tel = computeEfficiency([oldSession, recentSession], 1, now);
+    expect(tel.tokens24h).toBe('100k');
+    expect(tel.spend24h).toBe('$0.60');
+  });
 });

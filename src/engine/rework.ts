@@ -103,14 +103,18 @@ export function detectStaleWork(opts: {
 export function computeEfficiency(
   sessions: RawSession[],
   mergedCount24h: number,
+  now = new Date(),
 ): EfficiencyTelemetry {
   let totalTokens = 0;
   let totalRework = 0;
   let claudeTokens = 0;
   let agyTokens = 0;
   const thrashCallouts: ThrashCallout[] = [];
+  const cutoffMs = now.getTime() - 24 * 60 * 60 * 1000;
 
   for (const s of sessions) {
+    const updatedMs = Date.parse(s.updatedAt);
+    if (Number.isFinite(updatedMs) && updatedMs < cutoffMs) continue;
     totalTokens += s.totalTokens;
     if (s.tool === 'claude') claudeTokens += s.totalTokens;
     else agyTokens += s.totalTokens;

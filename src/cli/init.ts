@@ -1,16 +1,21 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 const COS_HOOK_MARKER = '# cos-hook';
 const CLAUDE_HOOK_EVENTS = ['PermissionRequest', 'Notification', 'Stop'] as const;
+const SAFE_BIN_RE = /^[A-Za-z0-9/._-]+$/;
+const SAFE_URL_RE = /^[A-Za-z0-9:/._-]+$/;
 
-function isLoopbackUrl(urlStr: string): boolean {
+function isSafeLoopbackUrl(urlStr: string): boolean {
+  if (!SAFE_URL_RE.test(urlStr)) return false;
   try {
     const parsed = new URL(urlStr);
     return (
       parsed.protocol === 'http:' &&
-      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
+      !parsed.search &&
+      !parsed.hash
     );
   } catch {
     return false;
@@ -36,8 +41,15 @@ async function readJsonFileOrEmpty(filePath: string): Promise<Record<string, unk
 
 async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
   await mkdir(dirname(filePath), { recursive: true });
+  let mode = 0o600;
+  try {
+    const existing = await stat(filePath);
+    mode = existing.mode & 0o777;
+  } catch {
+    // New file defaults to 0o600
+  }
   const tmpPath = `${filePath}.${randomBytes(6).toString('hex')}.tmp`;
-  await writeFile(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  await writeFile(tmpPath, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf8', mode });
   await rename(tmpPath, filePath);
 }
 
@@ -50,7 +62,7 @@ function isCosHookEntry(entry: unknown): boolean {
       h &&
       typeof h === 'object' &&
       typeof (h as { command?: unknown }).command === 'string' &&
-      ((h as { command: string }).command.includes(COS_HOOK_MARKER)),
+      (h as { command: string }).command.includes(COS_HOOK_MARKER),
   );
 }
 
@@ -59,14 +71,17 @@ export async function installClaudeConfig(
   hookEndpoint: string,
   cosBin = 'cos',
 ): Promise<void> {
-  if (!isLoopbackUrl(hookEndpoint)) {
-    throw new Error(`Refusing non-loopback hook endpoint: ${hookEndpoint}`);
+  if (!isSafeLoopbackUrl(hookEndpoint)) {
+    throw new Error(`Refusing unsafe or non-loopback hook endpoint: ${hookEndpoint}`);
+  }
+  if (!SAFE_BIN_RE.test(cosBin)) {
+    throw new Error(`Refusing unsafe cos binary path: ${cosBin}`);
   }
 
   const settings = await readJsonFileOrEmpty(settingsPath);
   const existingHooks =
     settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks)
-      ? ({ ...(settings.hooks as Record<string, unknown>) })
+      ? { ...(settings.hooks as Record<string, unknown>) }
       : {};
 
   for (const eventName of CLAUDE_HOOK_EVENTS) {
@@ -74,12 +89,13 @@ export async function installClaudeConfig(
       ? (existingHooks[eventName] as unknown[])
       : [];
     const preserved = currentList.filter((item) => !isCosHookEntry(item));
+    // Hook command resolves active port & bearer token dynamically from ~/.cos-dash/daemon.json
     preserved.push({
       matcher: '*',
       hooks: [
         {
           type: 'command',
-          command: `${cosBin} hook ${eventName} --endpoint ${hookEndpoint} ${COS_HOOK_MARKER}`,
+          command: `${cosBin} hook ${eventName} ${COS_HOOK_MARKER}`,
         },
       ],
     });
@@ -94,10 +110,13 @@ export async function installMcpConfig(
   mcpPath: string,
   cosBinPath = 'cos',
 ): Promise<void> {
+  if (!SAFE_BIN_RE.test(cosBinPath)) {
+    throw new Error(`Refusing unsafe cos binary path: ${cosBinPath}`);
+  }
   const cfg = await readJsonFileOrEmpty(mcpPath);
   const servers =
     cfg.mcpServers && typeof cfg.mcpServers === 'object' && !Array.isArray(cfg.mcpServers)
-      ? ({ ...(cfg.mcpServers as Record<string, unknown>) })
+      ? { ...(cfg.mcpServers as Record<string, unknown>) }
       : {};
 
   servers['chief-of-staff'] = {

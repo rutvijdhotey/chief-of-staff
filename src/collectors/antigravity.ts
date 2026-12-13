@@ -15,6 +15,19 @@ function normalizeRepoPath(p: string): string {
   return p.replace(/[/\\]+$/, '');
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function textReferencesRepo(text: string, normRepo: string): boolean {
+  const re = new RegExp(`(^|[^A-Za-z0-9._-])${escapeRegExp(normRepo)}(?=$|[/\\\\"'\`\\s,;:)])`);
+  return re.test(text);
+}
+
+function pathWithinRepo(fp: string, normRepo: string): boolean {
+  return fp === normRepo || fp.startsWith(normRepo + '/') || fp.startsWith(normRepo + '\\');
+}
+
 function normalizeFilePath(filePath: string, repoPath: string): string {
   if (!isAbsolute(filePath)) return filePath;
   const rel = relative(repoPath, filePath);
@@ -75,13 +88,18 @@ export function parseAntigravityTranscript(
 
     let entry: Record<string, unknown>;
     try {
-      entry = JSON.parse(trimmed) as Record<string, unknown>;
+      const parsed = JSON.parse(trimmed);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        parseWarnings++;
+        continue;
+      }
+      entry = parsed as Record<string, unknown>;
     } catch {
       parseWarnings++;
       continue;
     }
 
-    if (trimmed.includes(normRepo)) {
+    if (textReferencesRepo(trimmed, normRepo)) {
       matchesRepo = true;
     }
 
@@ -127,7 +145,7 @@ export function parseAntigravityTranscript(
                 ? args.TargetFile
                 : undefined;
         if (fp) {
-          if (fp.startsWith(normRepo)) matchesRepo = true;
+          if (pathWithinRepo(fp, normRepo)) matchesRepo = true;
           if (/edit|write|replace/i.test(toolCall.name)) {
             const norm = normalizeFilePath(fp, normRepo);
             editedSet.add(norm);
@@ -190,20 +208,28 @@ export async function fetchAntigravityConversations(opts: {
   const csrfToken = opts.csrfToken ?? process.env.ANTIGRAVITY_CSRF_TOKEN;
   if (!lsAddress) return [];
 
+  let endpointUrl: URL;
+  try {
+    endpointUrl = new URL(`http://${lsAddress}/product.v1.ConversationService/ListConversations`);
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(endpointUrl.hostname)) {
+      return [];
+    }
+  } catch {
+    return [];
+  }
+
   const fetchFn = opts.fetchFn ?? fetch;
   try {
-    const res = await fetchFn(
-      `http://${lsAddress}/product.v1.ConversationService/ListConversations`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          ...(csrfToken ? { 'x-antigravity-csrf-token': csrfToken } : {}),
-        },
-        body: JSON.stringify(opts.projectId ? { projectId: opts.projectId } : {}),
+    const res = await fetchFn(endpointUrl.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Connect-Protocol-Version': '1',
+        ...(csrfToken ? { 'x-antigravity-csrf-token': csrfToken } : {}),
       },
-    );
+      body: JSON.stringify(opts.projectId ? { projectId: opts.projectId } : {}),
+      signal: AbortSignal.timeout(2000),
+    });
     if (!res.ok) return [];
     const data = (await res.json()) as Record<string, unknown>;
     const rawList = Array.isArray(data.conversations)

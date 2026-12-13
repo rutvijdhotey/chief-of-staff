@@ -68,7 +68,12 @@ export function parseClaudeJsonl(
 
     let entry: Record<string, unknown>;
     try {
-      entry = JSON.parse(trimmed) as Record<string, unknown>;
+      const parsed = JSON.parse(trimmed);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        parseWarnings++;
+        continue;
+      }
+      entry = parsed as Record<string, unknown>;
     } catch {
       parseWarnings++;
       continue;

@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { dirname, extname, join, resolve, sep } from 'node:path';
+import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HookEvent, ToolKind } from '../types.js';
 import type { CosAggregator } from '../engine/aggregator.js';
@@ -18,6 +18,9 @@ const MIME_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
+const HTML_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
 function constantTimeTokenMatch(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, 'utf8');
   const b = Buffer.from(expected, 'utf8');
@@ -26,6 +29,7 @@ function constantTimeTokenMatch(provided: string, expected: string): boolean {
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  if (res.writableEnded) return;
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -92,8 +96,14 @@ export async function startCosServer(opts: {
   );
   const webDistDir = resolve(opts.webDistDir ?? defaultWebDist);
   const sseClients = new Set<{ res: ServerResponse; repoPath: string }>();
+  const repoWatchers = new Map<string, { refs: number; unwatch: () => void }>();
 
   let boundPort = opts.port ?? 4848;
+
+  const isAllowedHost = (host: string | undefined): boolean => {
+    if (!host) return false;
+    return host === `127.0.0.1:${boundPort}` || host === `localhost:${boundPort}`;
+  };
 
   const isAllowedOrigin = (origin: string | undefined): boolean => {
     if (!origin) return true;
@@ -103,10 +113,14 @@ export async function startCosServer(opts: {
     );
   };
 
-  const checkMutationAuth = (req: IncomingMessage, res: ServerResponse): boolean => {
+  const hasValidBearerToken = (req: IncomingMessage): boolean => {
     const authHeader = req.headers.authorization ?? '';
     const match = authHeader.match(/^Bearer\s+(.+)$/);
-    if (!match || !constantTimeTokenMatch(match[1], token)) {
+    return Boolean(match && constantTimeTokenMatch(match[1], token));
+  };
+
+  const checkMutationAuth = (req: IncomingMessage, res: ServerResponse): boolean => {
+    if (!hasValidBearerToken(req)) {
       sendJson(res, 401, { error: 'Unauthorized: missing or invalid bearer token' });
       return false;
     }
@@ -118,30 +132,78 @@ export async function startCosServer(opts: {
   };
 
   const broadcastSnapshots = async (repoPath?: string) => {
+    const targetRepos = new Set<string>();
     for (const client of sseClients) {
-      if (repoPath && client.repoPath !== repoPath) continue;
+      if (!repoPath || client.repoPath === repoPath) {
+        targetRepos.add(client.repoPath);
+      }
+    }
+    for (const repo of targetRepos) {
       try {
-        const snap = await opts.aggregator.getSnapshot(client.repoPath);
-        client.res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`);
+        const snap = await opts.aggregator.getSnapshot(repo);
+        const payload = `event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`;
+        for (const client of sseClients) {
+          if (client.repoPath === repo && !client.res.writableEnded) {
+            client.res.write(payload);
+          }
+        }
       } catch {
-        // Ignore broken client pipe
+        // Ignore transient snapshot errors on broadcast
       }
     }
   };
 
-  const server = createServer(async (req, res) => {
+  const acquireRepoWatcher = (repoPath: string): (() => void) => {
+    const existing = repoWatchers.get(repoPath);
+    if (existing) {
+      existing.refs++;
+    } else {
+      const unwatch = opts.aggregator.watch(repoPath, () => {
+        void broadcastSnapshots(repoPath);
+      });
+      repoWatchers.set(repoPath, { refs: 1, unwatch });
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const entry = repoWatchers.get(repoPath);
+      if (!entry) return;
+      entry.refs--;
+      if (entry.refs <= 0) {
+        entry.unwatch();
+        repoWatchers.delete(repoPath);
+      }
+    };
+  };
+
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    // DNS rebinding guard: enforce loopback Host header on every request
+    if (!isAllowedHost(req.headers.host)) {
+      sendJson(res, 403, { error: 'Forbidden: invalid Host header' });
+      return;
+    }
+
     const urlObj = new URL(req.url ?? '/', `http://127.0.0.1:${boundPort}`);
     const pathname = urlObj.pathname;
     const method = req.method ?? 'GET';
 
-    // GET /api/projects
+    // GET /api/projects (authenticated)
     if (method === 'GET' && pathname === '/api/projects') {
+      if (!hasValidBearerToken(req)) {
+        sendJson(res, 401, { error: 'Unauthorized: missing or invalid bearer token' });
+        return;
+      }
       sendJson(res, 200, { projects: opts.aggregator.listProjects() });
       return;
     }
 
-    // GET /api/snapshot
+    // GET /api/snapshot (authenticated)
     if (method === 'GET' && pathname === '/api/snapshot') {
+      if (!hasValidBearerToken(req)) {
+        sendJson(res, 401, { error: 'Unauthorized: missing or invalid bearer token' });
+        return;
+      }
       const repoPath = resolveAllowedRepo(urlObj.searchParams.get('repo'), opts.aggregator);
       if (!repoPath) {
         sendJson(res, 400, { error: 'Unknown or disallowed repo path' });
@@ -152,8 +214,12 @@ export async function startCosServer(opts: {
       return;
     }
 
-    // GET /api/events (SSE)
+    // GET /api/events (SSE, Host-checked + Origin-checked)
     if (method === 'GET' && pathname === '/api/events') {
+      if (!isAllowedOrigin(req.headers.origin)) {
+        sendJson(res, 403, { error: 'Forbidden: cross-origin SSE blocked' });
+        return;
+      }
       const repoPath = resolveAllowedRepo(urlObj.searchParams.get('repo'), opts.aggregator);
       if (!repoPath) {
         sendJson(res, 400, { error: 'Unknown or disallowed repo path' });
@@ -167,23 +233,25 @@ export async function startCosServer(opts: {
       });
       const client = { res, repoPath };
       sseClients.add(client);
-
-      const snap = await opts.aggregator.getSnapshot(repoPath);
-      res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`);
-
-      const unwatch = opts.aggregator.watch(repoPath, () => {
-        void broadcastSnapshots(repoPath);
-      });
+      const releaseWatcher = acquireRepoWatcher(repoPath);
 
       const heartbeat = setInterval(() => {
-        res.write(': ping\n\n');
+        if (!res.writableEnded) res.write(': ping\n\n');
       }, 25_000);
 
-      req.on('close', () => {
+      const cleanup = () => {
         clearInterval(heartbeat);
-        unwatch();
+        releaseWatcher();
         sseClients.delete(client);
-      });
+      };
+      req.on('close', cleanup);
+
+      const snap = await opts.aggregator.getSnapshot(repoPath);
+      if (req.destroyed || res.writableEnded) {
+        cleanup();
+        return;
+      }
+      res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`);
       return;
     }
 
@@ -312,8 +380,15 @@ export async function startCosServer(opts: {
         let content = await readFile(fullPath);
         const ext = extname(fullPath);
         const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
+        const headers: Record<string, string> = {
+          'Content-Type': mime,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+        };
 
         if (reqFile === 'index.html') {
+          headers['Content-Security-Policy'] = HTML_CSP;
           const html = content
             .toString('utf8')
             .replace(
@@ -323,12 +398,7 @@ export async function startCosServer(opts: {
           content = Buffer.from(html, 'utf8');
         }
 
-        res.writeHead(200, {
-          'Content-Type': mime,
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-          'X-Frame-Options': 'DENY',
-        });
+        res.writeHead(200, headers);
         res.end(content);
         return;
       } catch {
@@ -338,6 +408,16 @@ export async function startCosServer(opts: {
     }
 
     sendJson(res, 405, { error: 'Method not allowed' });
+  };
+
+  const server = createServer((req, res) => {
+    void handleRequest(req, res).catch((err) => {
+      if (err instanceof URIError) {
+        sendJson(res, 400, { error: 'Malformed URI component' });
+        return;
+      }
+      sendJson(res, 500, { error: 'Internal server error' });
+    });
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {
@@ -362,6 +442,10 @@ export async function startCosServer(opts: {
         client.res.end();
       }
       sseClients.clear();
+      for (const entry of repoWatchers.values()) {
+        entry.unwatch();
+      }
+      repoWatchers.clear();
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     },
   };

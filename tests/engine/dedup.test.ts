@@ -129,4 +129,38 @@ describe('dedup engine', () => {
     expect(moves[1].type).toBe('nm');
     expect(moves[2].type).toBe('alert');
   });
+
+  it('does not poison hashCache when llmCompare throws a transient error', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-llm-retry-'));
+    let calls = 0;
+    const engine = new DedupEngine({
+      cachePath: join(dir, 'cache.json'),
+      llmCompare: async () => {
+        calls++;
+        if (calls === 1) throw new Error('429 rate limited');
+        return { resolved: true, reason: 'Answered on retry' };
+      },
+    });
+    const s1 = {
+      id: 'agy-1',
+      name: 'agy-1',
+      tool: 'agy' as const,
+      active: false,
+      editedFiles: [],
+      totalTokens: 100,
+      failedToolRuns: 0,
+      pendingQuestion: 'Which cache backend?',
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-12T10:00:00Z',
+    };
+
+    const r1 = await engine.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [] });
+    expect(r1.needsMe).toHaveLength(1);
+    expect(calls).toBe(1);
+
+    const r2 = await engine.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [] });
+    expect(r2.autoResolved).toHaveLength(1);
+    expect(calls).toBe(2);
+  });
 });

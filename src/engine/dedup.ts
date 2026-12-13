@@ -108,56 +108,61 @@ function buildDefaultEnvLlmCompare(): LlmCompareFn | undefined {
       `Merged PRs: ${JSON.stringify(input.mergedPrs.slice(-10))}`,
     ].join('\n');
 
-    try {
-      if (anthropicKey) {
-        const res = await fetch('https://api.anthropic.com/v1/messages', {
+    if (anthropicKey) {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': anthropicKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model: process.env.COS_ANTHROPIC_MODEL ?? 'claude-3-5-haiku-latest',
+          max_tokens: 200,
+          messages: [{ role: 'user', content: prompt }],
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) {
+        throw new Error(`Anthropic API HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as { content?: Array<{ text?: string }> };
+      const text = data.content?.[0]?.text ?? '';
+      const match = text.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = JSON.parse(match[0]) as { resolved?: boolean; reason?: string };
+        return { resolved: Boolean(parsed.resolved), reason: String(parsed.reason ?? '') };
+      }
+      return { resolved: false, reason: '' };
+    } else if (geminiKey) {
+      const model = process.env.COS_GEMINI_MODEL ?? 'gemini-2.5-flash';
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-api-key': anthropicKey,
-            'anthropic-version': '2023-06-01',
+            'x-goog-api-key': geminiKey,
           },
           body: JSON.stringify({
-            model: process.env.COS_ANTHROPIC_MODEL ?? 'claude-3-5-haiku-latest',
-            max_tokens: 200,
-            messages: [{ role: 'user', content: prompt }],
+            contents: [{ parts: [{ text: prompt }] }],
           }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { content?: Array<{ text?: string }> };
-          const text = data.content?.[0]?.text ?? '';
-          const match = text.match(/\{[\s\S]*\}/);
-          if (match) {
-            const parsed = JSON.parse(match[0]) as { resolved?: boolean; reason?: string };
-            return { resolved: Boolean(parsed.resolved), reason: String(parsed.reason ?? '') };
-          }
-        }
-      } else if (geminiKey) {
-        const model = process.env.COS_GEMINI_MODEL ?? 'gemini-2.5-flash';
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-            }),
-          },
-        );
-        if (res.ok) {
-          const data = (await res.json()) as {
-            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-          };
-          const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-          const match = text.match(/\{[\s\S]*\}/);
-          if (match) {
-            const parsed = JSON.parse(match[0]) as { resolved?: boolean; reason?: string };
-            return { resolved: Boolean(parsed.resolved), reason: String(parsed.reason ?? '') };
-          }
-        }
+          signal: AbortSignal.timeout(8000),
+        },
+      );
+      if (!res.ok) {
+        throw new Error(`Gemini API HTTP ${res.status}`);
       }
-    } catch {
-      // Degrade cleanly to unresolved if API call fails
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      const match = text.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = JSON.parse(match[0]) as { resolved?: boolean; reason?: string };
+        return { resolved: Boolean(parsed.resolved), reason: String(parsed.reason ?? '') };
+      }
+      return { resolved: false, reason: '' };
     }
     return { resolved: false, reason: '' };
   };
@@ -167,6 +172,7 @@ export class DedupEngine {
   private readonly cachePath: string;
   private readonly llmCompare?: LlmCompareFn;
   private cache: DedupCacheFile | null = null;
+  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(opts: { cachePath: string; llmCompare?: LlmCompareFn }) {
     this.cachePath = opts.cachePath;
@@ -196,11 +202,14 @@ export class DedupEngine {
   }
 
   private async saveCache(): Promise<void> {
-    const cache = await this.loadCache();
-    await mkdir(dirname(this.cachePath), { recursive: true });
-    const tmpPath = `${this.cachePath}.${randomBytes(6).toString('hex')}.tmp`;
-    await writeFile(tmpPath, JSON.stringify(cache, null, 2), 'utf8');
-    await rename(tmpPath, this.cachePath);
+    this.writeQueue = this.writeQueue.then(async () => {
+      const cache = await this.loadCache();
+      await mkdir(dirname(this.cachePath), { recursive: true, mode: 0o700 });
+      const tmpPath = `${this.cachePath}.${randomBytes(6).toString('hex')}.tmp`;
+      await writeFile(tmpPath, JSON.stringify(cache, null, 2), { encoding: 'utf8', mode: 0o600 });
+      await rename(tmpPath, this.cachePath);
+    });
+    await this.writeQueue;
   }
 
   async recordUserAnswer(
@@ -314,11 +323,12 @@ export class DedupEngine {
       }
     }
 
+    const dedupedCandidates = [...new Map(candidates.map((c) => [c.id, c])).values()];
     const mergedPrMap = new Map<number, MergedPrItem>(
       input.mergedPrs.map((p) => [p.num, p]),
     );
 
-    for (const item of candidates) {
+    for (const item of dedupedCandidates) {
       if (cache.dismissedIds.includes(item.id)) continue;
 
       // Persistent Restore override: never re-suppress
@@ -390,13 +400,18 @@ export class DedupEngine {
 
         let verdict = cache.hashCache[hash];
         if (!verdict) {
-          verdict = await this.llmCompare({
-            question: item.title,
-            recentAnswers: otherAnswers,
-            mergedPrs: input.mergedPrs.map((p) => ({ num: p.num, title: p.title })),
-          });
-          cache.hashCache[hash] = verdict;
-          cacheDirty = true;
+          try {
+            verdict = await this.llmCompare({
+              question: item.title,
+              recentAnswers: otherAnswers,
+              mergedPrs: input.mergedPrs.map((p) => ({ num: p.num, title: p.title })),
+            });
+            cache.hashCache[hash] = verdict;
+            cacheDirty = true;
+          } catch {
+            // Transient LLM error: do NOT poison hashCache; degrade cleanly for this turn
+            verdict = { resolved: false, reason: '' };
+          }
         }
 
         if (verdict.resolved) {

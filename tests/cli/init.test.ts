@@ -53,4 +53,15 @@ describe('cos init installer', () => {
       args: ['mcp'],
     });
   });
+
+  it('rejects shell metacharacters in cosBin or hookEndpoint', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-sec-init-'));
+    const settingsPath = join(dir, 'settings.json');
+    await expect(
+      installClaudeConfig(settingsPath, 'http://127.0.0.1:4848/api/hooks/event;rm -rf /'),
+    ).rejects.toThrow();
+    await expect(
+      installClaudeConfig(settingsPath, 'http://127.0.0.1:4848/api/hooks/event', 'cos;echo pwn'),
+    ).rejects.toThrow();
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { collectPrs24h, mergePullRequest } from '../../src/collectors/git-gh.js';
+import { collectPrs24h, fetchPrCiStatus, mergePullRequest } from '../../src/collectors/git-gh.js';
 
 describe('git-gh collector', () => {
   it('degrades gracefully when gh is unavailable or unauthenticated', async () => {
@@ -51,5 +51,12 @@ describe('git-gh collector', () => {
     expect(res.ok).toBe(false);
     expect(res.status).toBe(400);
     expect(calls.length).toBe(0);
+  });
+
+  it('returns null from fetchPrCiStatus when gh pr view fails (fail-closed)', async () => {
+    const ci = await fetchPrCiStatus('/repo', 109, async () => {
+      throw new Error('network down');
+    });
+    expect(ci).toBeNull();
   });
 });

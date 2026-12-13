@@ -200,6 +200,25 @@ export async function collectPrs24h(
   }
 }
 
+export async function fetchPrCiStatus(
+  repoPath: string,
+  prNumber: number,
+  execFn: ExecFn = defaultExec,
+): Promise<CiStatus | null> {
+  if (!Number.isInteger(prNumber) || prNumber <= 0) return null;
+  try {
+    const res = await execFn(
+      'gh',
+      ['pr', 'view', String(prNumber), '--json', 'statusCheckRollup'],
+      { cwd: repoPath },
+    );
+    const parsed = JSON.parse(res.stdout || '{}') as { statusCheckRollup?: unknown };
+    return summarizeCi(parsed.statusCheckRollup).ci;
+  } catch {
+    return null;
+  }
+}
+
 export async function mergePullRequest(
   repoPath: string,
   prNumber: number,

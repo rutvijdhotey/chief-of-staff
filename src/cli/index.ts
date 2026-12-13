@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFile, spawn } from 'node:child_process';
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -40,9 +41,11 @@ function isPidAlive(pid: number): boolean {
 }
 
 async function writeDaemonState(state: DaemonState): Promise<void> {
-  await mkdir(DAEMON_DIR, { recursive: true });
-  await writeFile(DAEMON_FILE, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
-  await chmod(DAEMON_FILE, 0o600);
+  await mkdir(DAEMON_DIR, { recursive: true, mode: 0o700 });
+  const tmpPath = `${DAEMON_FILE}.${randomBytes(6).toString('hex')}.tmp`;
+  await writeFile(tmpPath, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await chmod(tmpPath, 0o600);
+  await rename(tmpPath, DAEMON_FILE);
 }
 
 async function printBrief(repoPath: string): Promise<void> {
@@ -151,7 +154,20 @@ async function relayHook(eventName: string, endpointArg?: string): Promise<void>
     return;
   }
 
-  const endpoint = endpointArg ?? `${state.url}/api/hooks/event`;
+  const canonicalEndpoint = `${state.url}/api/hooks/event`;
+  if (endpointArg) {
+    try {
+      const provided = new URL(endpointArg);
+      const expected = new URL(canonicalEndpoint);
+      if (provided.origin !== expected.origin || provided.pathname !== '/api/hooks/event') {
+        // Refuse sending bearer token to any origin/path other than active daemon
+        return;
+      }
+    } catch {
+      return;
+    }
+  }
+  const endpoint = canonicalEndpoint;
   let stdinText = '';
   if (!process.stdin.isTTY) {
     const chunks: Buffer[] = [];
@@ -225,9 +241,13 @@ async function main(): Promise<void> {
     case 'init': {
       const claudeSettings = join(homedir(), '.claude', 'settings.json');
       const claudeMcp = join(homedir(), '.claude', 'mcp.json');
+      const agyMcp = join(homedir(), '.gemini', 'antigravity', 'mcp_config.json');
       await installClaudeConfig(claudeSettings, 'http://127.0.0.1:4848/api/hooks/event');
       await installMcpConfig(claudeMcp);
-      console.log(`Installed Chief of Staff hooks in ${claudeSettings} and MCP server in ${claudeMcp}`);
+      await installMcpConfig(agyMcp);
+      console.log(
+        `Installed Chief of Staff hooks in ${claudeSettings} and MCP server in ${claudeMcp} & ${agyMcp}`,
+      );
       break;
     }
     case 'hook': {

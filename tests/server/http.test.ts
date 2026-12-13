@@ -86,9 +86,29 @@ describe('cos local HTTP server security & mutations', () => {
       body: JSON.stringify({ force: false }),
     });
     expect(okRes.status).toBe(200);
+
+    // Unauthenticated GET /api/snapshot must return 401
+    const unauthSnap = await fetch(`${srv.url}/api/snapshot`);
+    expect(unauthSnap.status).toBe(401);
+
+    const authSnap = await fetch(`${srv.url}/api/snapshot`, {
+      headers: { Authorization: 'Bearer secret-tok' },
+    });
+    expect(authSnap.status).toBe(200);
+
+    // Malformed percent-encoding must return 400 cleanly without crashing server
+    const badUri = await fetch(`${srv.url}/api/session/%ZZ/reply`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer secret-tok',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ tool: 'claude', text: 'hi' }),
+    });
+    expect(badUri.status).toBe(400);
   });
 
-  it('routes claude reply via execFile claude --resume and agy reply via deeplink_copy', async () => {
+  it('routes claude reply via execFile claude --resume with -- separator and agy reply via deeplink_copy', async () => {
     const calls: Array<{ cmd: string; args: string[] }> = [];
     const execFn = async (cmd: string, args: string[]) => {
       calls.push({ cmd, args });
@@ -99,14 +119,14 @@ describe('cos local HTTP server security & mutations', () => {
       tool: 'claude',
       sessionId: 'sess_9a4f',
       repoPath: '/tmp/demo',
-      text: 'Use silent mutex retry',
+      text: '--dangerously-skip-permissions',
       execFn,
     });
     expect(claudeRes.ok).toBe(true);
     expect(claudeRes.mode).toBe('resumed');
     expect(calls[0]).toEqual({
       cmd: 'claude',
-      args: ['--resume', 'sess_9a4f', '-p', 'Use silent mutex retry'],
+      args: ['--resume', 'sess_9a4f', '-p', '--', '--dangerously-skip-permissions'],
     });
 
     const agyRes = await sendSessionReply({

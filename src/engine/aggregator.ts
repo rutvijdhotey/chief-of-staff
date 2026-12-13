@@ -6,7 +6,7 @@ import chokidar from 'chokidar';
 import type { HookEvent, ProjectSnapshot, ToolKind } from '../types.js';
 import { collectClaudeSessions, encodeClaudeProjectPath } from '../collectors/claude.js';
 import { collectAntigravitySessions } from '../collectors/antigravity.js';
-import { collectGitState, collectPrs24h, mergePullRequest } from '../collectors/git-gh.js';
+import { collectGitState, collectPrs24h, fetchPrCiStatus, mergePullRequest } from '../collectors/git-gh.js';
 import { detectProjectProgress } from '../collectors/tracker.js';
 import {
   buildAgentTasks,
@@ -136,10 +136,15 @@ export class CosAggregator {
     force: boolean,
   ): Promise<{ ok: boolean; status: number; message: string }> {
     const target = resolve(repoPath);
-    const prData = await collectPrs24h(target);
-    const pr = prData.open.find((p) => p.num === prNumber);
-    const ciStatus = pr?.ci ?? 'pending';
-    return mergePullRequest(target, prNumber, { ciStatus, force });
+    const ciStatus = await fetchPrCiStatus(target, prNumber);
+    if (ciStatus === null && !force) {
+      return {
+        ok: false,
+        status: 503,
+        message: 'Unable to verify PR CI status via gh; refusing unforced merge (fail-closed).',
+      };
+    }
+    return mergePullRequest(target, prNumber, { ciStatus: ciStatus ?? 'fail', force });
   }
 
   async replyToSession(
