@@ -31,7 +31,7 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13. See `docs/ARCHI
 
 ## 6. Next actions
 
-- [ ] Optionally implement `D13` (authenticated `POST /api/projects` + `~/.cos-dash/projects.json`) and deferred minors (`ghMilestones` in `CosAggregator`, `~/.gemini/antigravity/brain` watcher, shared collector helpers).
+- [ ] Merge `feat/d13-and-minors` into `main` (4 tickets done, 37/37 tests passing, security + adversarial reviews passed).
 - [ ] Dogfood `cos init` + `cos open` against an active repo with Claude Code & Antigravity sessions.
 
 ## Changelog
