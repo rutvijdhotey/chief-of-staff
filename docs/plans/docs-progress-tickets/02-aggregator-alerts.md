@@ -1,6 +1,6 @@
 # 02: Wire drift & blocked ticket alerts into aggregator & Next 3 Moves
 
-**Plan:** D15 (`docs-progress`) · **D-rows:** D15 · **Status:** To do
+**Plan:** D15 (`docs-progress`) · **D-rows:** D15 · **Status:** In progress
 **Blocked by:** 01
 **Needs Rutvij:** No
 

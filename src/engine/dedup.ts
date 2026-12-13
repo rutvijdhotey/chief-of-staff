@@ -478,9 +478,16 @@ export function computeNextMoves(input: {
     });
   }
 
-  // 3. Collision or Stale alert
-  const topAlert =
-    input.alerts.find((a) => a.kind === 'Collision') ?? input.alerts[0];
+  // 3. Alert priority: Collision > Blocked > Drift > Stale
+  const alertPriority: Record<AlertItem['kind'], number> = {
+    Collision: 0,
+    Blocked: 1,
+    Drift: 2,
+    Stale: 3,
+  };
+  const topAlert = [...input.alerts].sort(
+    (a, b) => alertPriority[a.kind] - alertPriority[b.kind],
+  )[0];
   if (topAlert) {
     moves.push({
       label: topAlert.title,

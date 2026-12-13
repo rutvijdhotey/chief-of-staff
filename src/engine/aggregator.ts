@@ -189,7 +189,13 @@ export class CosAggregator {
       lastCommitIso: gitState.lastCommitIso,
       staleHours: this.staleHours,
     });
-    const alerts = [...collisionAlerts, ...staleAlerts];
+    const trackerAlerts = (progress.alerts ?? []).slice(0, 10);
+    const seenAlerts = new Set<string>();
+    const alerts = [...collisionAlerts, ...trackerAlerts, ...staleAlerts].filter((a) => {
+      if (seenAlerts.has(a.id)) return false;
+      seenAlerts.add(a.id);
+      return true;
+    });
 
     const telemetry = computeEfficiency(sessions, prData.merged.length);
     const agents = buildAgentTasks(sessions, collidingFiles);
