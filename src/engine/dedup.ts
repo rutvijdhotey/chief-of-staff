@@ -1,0 +1,497 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import type {
+  AlertItem,
+  AutoResolvedItem,
+  ExecutiveMove,
+  HookEvent,
+  MergedPrItem,
+  NeedsMeItem,
+  NeedsMeKind,
+  PrItem,
+  RawSession,
+} from '../types.js';
+import { formatRelativeAge } from '../collectors/git-gh.js';
+
+export interface LlmCompareInput {
+  question: string;
+  recentAnswers: Array<{ sessionName: string; answer: string }>;
+  mergedPrs: Array<{ num: number; title: string }>;
+}
+
+export type LlmCompareFn = (
+  input: LlmCompareInput,
+) => Promise<{ resolved: boolean; reason: string }>;
+
+interface DecisionMemoryEntry {
+  itemId: string;
+  question: string;
+  answer: string;
+  ticket?: string;
+  timestamp: string;
+}
+
+interface DedupCacheFile {
+  restoredIds: string[];
+  dismissedIds: string[];
+  decisionMemory: DecisionMemoryEntry[];
+  hashCache: Record<string, { resolved: boolean; reason: string }>;
+}
+
+const EMPTY_CACHE: DedupCacheFile = {
+  restoredIds: [],
+  dismissedIds: [],
+  decisionMemory: [],
+  hashCache: {},
+};
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'should',
+  'would', 'could', 'into', 'about', 'what', 'which', 'when', 'where', 'will',
+  'your', 'our', 'are', 'was', 'were', 'been', 'being', 'use', 'using',
+]);
+
+function significantTokens(text: string): Set<string> {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9#_-]+/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+  return new Set(words);
+}
+
+function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let inter = 0;
+  for (const w of a) {
+    if (b.has(w)) inter++;
+  }
+  return inter / (a.size + b.size - inter);
+}
+
+function inferQuestionKind(text: string): NeedsMeKind {
+  if (/\b(plan|ticket|breakdown|approve|approval)\b/i.test(text)) return 'Plan Approval';
+  return 'Decision';
+}
+
+function buildQuickReplies(kind: NeedsMeKind): string[] {
+  switch (kind) {
+    case 'Permission':
+      return ['Approve once', 'Deny and explain'];
+    case 'Plan Approval':
+      return ['Approved — proceed', 'Hold — revise scope'];
+    case 'Thrash Escalation':
+      return ['Stop retrying, summarize root cause', 'Revert last edit and try simpler approach'];
+    default:
+      return ['Proceed with recommended option', 'Hold until we review'];
+  }
+}
+
+function stableCandidateId(prefix: string, sessionId: string, text: string): string {
+  const h = createHash('sha256').update(`${sessionId}:${text}`).digest('hex').slice(0, 10);
+  return `${prefix}-${h}`;
+}
+
+function buildDefaultEnvLlmCompare(): LlmCompareFn | undefined {
+  const anthropicKey = process.env.ANTHROPIC_API_KEY;
+  const geminiKey = process.env.GEMINI_API_KEY;
+  if (!anthropicKey && !geminiKey) return undefined;
+
+  return async (input) => {
+    const prompt = [
+      'You are a Chief of Staff deduplication classifier.',
+      'Return strict JSON: {"resolved": boolean, "reason": string}.',
+      'Set resolved=true ONLY if the pending question is clearly answered by one of the recent user answers or resolved by a merged PR.',
+      `Question: ${input.question}`,
+      `Recent answers: ${JSON.stringify(input.recentAnswers.slice(-10))}`,
+      `Merged PRs: ${JSON.stringify(input.mergedPrs.slice(-10))}`,
+    ].join('\n');
+
+    try {
+      if (anthropicKey) {
+        const res = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': anthropicKey,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify({
+            model: process.env.COS_ANTHROPIC_MODEL ?? 'claude-3-5-haiku-latest',
+            max_tokens: 200,
+            messages: [{ role: 'user', content: prompt }],
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { content?: Array<{ text?: string }> };
+          const text = data.content?.[0]?.text ?? '';
+          const match = text.match(/\{[\s\S]*\}/);
+          if (match) {
+            const parsed = JSON.parse(match[0]) as { resolved?: boolean; reason?: string };
+            return { resolved: Boolean(parsed.resolved), reason: String(parsed.reason ?? '') };
+          }
+        }
+      } else if (geminiKey) {
+        const model = process.env.COS_GEMINI_MODEL ?? 'gemini-2.5-flash';
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+            }),
+          },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+          const match = text.match(/\{[\s\S]*\}/);
+          if (match) {
+            const parsed = JSON.parse(match[0]) as { resolved?: boolean; reason?: string };
+            return { resolved: Boolean(parsed.resolved), reason: String(parsed.reason ?? '') };
+          }
+        }
+      }
+    } catch {
+      // Degrade cleanly to unresolved if API call fails
+    }
+    return { resolved: false, reason: '' };
+  };
+}
+
+export class DedupEngine {
+  private readonly cachePath: string;
+  private readonly llmCompare?: LlmCompareFn;
+  private cache: DedupCacheFile | null = null;
+
+  constructor(opts: { cachePath: string; llmCompare?: LlmCompareFn }) {
+    this.cachePath = opts.cachePath;
+    this.llmCompare = opts.llmCompare ?? buildDefaultEnvLlmCompare();
+  }
+
+  private async loadCache(): Promise<DedupCacheFile> {
+    if (this.cache) return this.cache;
+    try {
+      const raw = await readFile(this.cachePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<DedupCacheFile>;
+      this.cache = {
+        restoredIds: Array.isArray(parsed.restoredIds) ? parsed.restoredIds : [],
+        dismissedIds: Array.isArray(parsed.dismissedIds) ? parsed.dismissedIds : [],
+        decisionMemory: Array.isArray(parsed.decisionMemory) ? parsed.decisionMemory : [],
+        hashCache: parsed.hashCache && typeof parsed.hashCache === 'object' ? parsed.hashCache : {},
+      };
+    } catch {
+      this.cache = {
+        restoredIds: [...EMPTY_CACHE.restoredIds],
+        dismissedIds: [...EMPTY_CACHE.dismissedIds],
+        decisionMemory: [],
+        hashCache: {},
+      };
+    }
+    return this.cache;
+  }
+
+  private async saveCache(): Promise<void> {
+    const cache = await this.loadCache();
+    await mkdir(dirname(this.cachePath), { recursive: true });
+    const tmpPath = `${this.cachePath}.${randomBytes(6).toString('hex')}.tmp`;
+    await writeFile(tmpPath, JSON.stringify(cache, null, 2), 'utf8');
+    await rename(tmpPath, this.cachePath);
+  }
+
+  async recordUserAnswer(
+    itemId: string,
+    question: string,
+    answer: string,
+    ticket?: string,
+  ): Promise<void> {
+    const cache = await this.loadCache();
+    cache.decisionMemory.push({
+      itemId,
+      question,
+      answer,
+      ticket,
+      timestamp: new Date().toISOString(),
+    });
+    // Keep last 100 decisions
+    if (cache.decisionMemory.length > 100) {
+      cache.decisionMemory = cache.decisionMemory.slice(-100);
+    }
+    cache.restoredIds = cache.restoredIds.filter((id) => id !== itemId);
+    await this.saveCache();
+  }
+
+  async restoreAutoResolved(id: string): Promise<void> {
+    const cache = await this.loadCache();
+    if (!cache.restoredIds.includes(id)) {
+      cache.restoredIds.push(id);
+    }
+    cache.dismissedIds = cache.dismissedIds.filter((d) => d !== id);
+    await this.saveCache();
+  }
+
+  async dismissNeedsMe(id: string): Promise<void> {
+    const cache = await this.loadCache();
+    if (!cache.dismissedIds.includes(id)) {
+      cache.dismissedIds.push(id);
+    }
+    await this.saveCache();
+  }
+
+  async evaluate(input: {
+    sessions: RawSession[];
+    mergedPrs: MergedPrItem[];
+    hookEvents: HookEvent[];
+  }): Promise<{ needsMe: NeedsMeItem[]; autoResolved: AutoResolvedItem[] }> {
+    const cache = await this.loadCache();
+    const needsMe: NeedsMeItem[] = [];
+    const autoResolved: AutoResolvedItem[] = [];
+    let cacheDirty = false;
+
+    const candidates: NeedsMeItem[] = [];
+
+    // 1. Live Claude Code hook events
+    for (const ev of input.hookEvents) {
+      const kind: NeedsMeKind =
+        ev.event === 'PermissionRequest' ? 'Permission' : 'Decision';
+      const title = ev.command ? `${ev.message}: ${ev.command}` : ev.message;
+      const id = stableCandidateId('hook', ev.sessionId, title);
+      candidates.push({
+        id,
+        kind,
+        tool: ev.tool,
+        sessionId: ev.sessionId,
+        sessionName: `${ev.tool}-${ev.sessionId.slice(0, 8)}`,
+        ticket: 'LIVE',
+        title,
+        age: formatRelativeAge(ev.timestamp),
+        updatedAt: ev.timestamp,
+        quickReplies: buildQuickReplies(kind),
+        logTail: [`[hook:${ev.event}] ${title}`],
+      });
+    }
+
+    // 2. Session pending questions & thrash escalations
+    for (const s of input.sessions) {
+      if (s.pendingQuestion) {
+        const kind = inferQuestionKind(s.pendingQuestion);
+        const id = stableCandidateId('nm', s.id, s.pendingQuestion);
+        candidates.push({
+          id,
+          kind,
+          tool: s.tool,
+          sessionId: s.id,
+          sessionName: s.name,
+          ticket: s.ticket ?? 'GENERAL',
+          title: s.pendingQuestion,
+          age: formatRelativeAge(s.updatedAt),
+          updatedAt: s.updatedAt,
+          quickReplies: buildQuickReplies(kind),
+          logTail: s.log.slice(-12),
+          deepLink: s.deepLink,
+        });
+      } else if (s.failedToolRuns >= 3) {
+        const title = `Thrash loop: ${s.failedToolRuns} failed runs in ${s.editedFiles[0] ?? s.name}`;
+        const id = stableCandidateId('thrash', s.id, title);
+        candidates.push({
+          id,
+          kind: 'Thrash Escalation',
+          tool: s.tool,
+          sessionId: s.id,
+          sessionName: s.name,
+          ticket: s.ticket ?? 'GENERAL',
+          title,
+          age: formatRelativeAge(s.updatedAt),
+          updatedAt: s.updatedAt,
+          quickReplies: buildQuickReplies('Thrash Escalation'),
+          logTail: s.log.slice(-12),
+          deepLink: s.deepLink,
+        });
+      }
+    }
+
+    const mergedPrMap = new Map<number, MergedPrItem>(
+      input.mergedPrs.map((p) => [p.num, p]),
+    );
+
+    for (const item of candidates) {
+      if (cache.dismissedIds.includes(item.id)) continue;
+
+      // Persistent Restore override: never re-suppress
+      if (cache.restoredIds.includes(item.id)) {
+        needsMe.push({ ...item, kind: 'Restored' });
+        continue;
+      }
+
+      // Deterministic check 1: Question references a PR #N that is already merged
+      const prRefs = [...item.title.matchAll(/#(\d+)\b/g)].map((m) => Number(m[1]));
+      const mergedMatch = prRefs.find((n) => mergedPrMap.has(n));
+      if (mergedMatch !== undefined) {
+        const pr = mergedPrMap.get(mergedMatch)!;
+        autoResolved.push({
+          id: item.id,
+          kind: item.kind,
+          tool: item.tool,
+          sessionId: item.sessionId,
+          sessionName: item.sessionName,
+          ticket: item.ticket,
+          title: item.title,
+          reason: `PR #${pr.num} ("${pr.title}") merged ${pr.mergedAt}`,
+          age: item.age,
+          updatedAt: item.updatedAt,
+        });
+        continue;
+      }
+
+      // Deterministic check 2: Recorded DecisionMemory match
+      const itemTokens = significantTokens(item.title);
+      const memMatch = cache.decisionMemory.find(
+        (m) =>
+          m.itemId === item.id ||
+          jaccardSimilarity(itemTokens, significantTokens(m.question)) >= 0.5,
+      );
+      if (memMatch) {
+        autoResolved.push({
+          id: item.id,
+          kind: item.kind,
+          tool: item.tool,
+          sessionId: item.sessionId,
+          sessionName: item.sessionName,
+          ticket: item.ticket,
+          title: item.title,
+          reason: `Answered "${memMatch.answer.slice(0, 60)}" in CoS memory`,
+          age: item.age,
+          updatedAt: item.updatedAt,
+        });
+        continue;
+      }
+
+      // Optional hash-cached LLM comparison against other sessions' user answers & merged PRs
+      if (this.llmCompare && item.kind !== 'Permission' && item.kind !== 'Thrash Escalation') {
+        const otherAnswers = input.sessions
+          .filter((s) => s.id !== item.sessionId)
+          .flatMap((s) =>
+            (s.recentUserAnswers ?? []).map((answer) => ({
+              sessionName: s.name,
+              answer,
+            })),
+          );
+
+        const hashPayload = JSON.stringify({
+          q: item.title,
+          a: otherAnswers,
+          p: input.mergedPrs.map((p) => p.num),
+        });
+        const hash = createHash('sha256').update(hashPayload).digest('hex');
+
+        let verdict = cache.hashCache[hash];
+        if (!verdict) {
+          verdict = await this.llmCompare({
+            question: item.title,
+            recentAnswers: otherAnswers,
+            mergedPrs: input.mergedPrs.map((p) => ({ num: p.num, title: p.title })),
+          });
+          cache.hashCache[hash] = verdict;
+          cacheDirty = true;
+        }
+
+        if (verdict.resolved) {
+          autoResolved.push({
+            id: item.id,
+            kind: item.kind,
+            tool: item.tool,
+            sessionId: item.sessionId,
+            sessionName: item.sessionName,
+            ticket: item.ticket,
+            title: item.title,
+            reason: verdict.reason || 'Resolved in another session',
+            age: item.age,
+            updatedAt: item.updatedAt,
+          });
+          continue;
+        }
+      }
+
+      needsMe.push(item);
+    }
+
+    if (cacheDirty) {
+      await this.saveCache();
+    }
+
+    return { needsMe, autoResolved };
+  }
+}
+
+export function computeNextMoves(input: {
+  needsMe: NeedsMeItem[];
+  openPrs: PrItem[];
+  alerts: AlertItem[];
+}): ExecutiveMove[] {
+  const moves: ExecutiveMove[] = [];
+
+  // 1. Green PR ready for instant squash merge
+  const greenPr = input.openPrs.find((p) => p.ci === 'pass');
+  if (greenPr) {
+    moves.push({
+      label: `Merge PR #${greenPr.num}: ${greenPr.title}`,
+      type: 'pr',
+      id: greenPr.id,
+    });
+  }
+
+  // 2. Highest priority Needs Me (Permission > Thrash Escalation > Plan Approval > Decision)
+  const priorityOrder: Record<NeedsMeKind, number> = {
+    Permission: 0,
+    'Thrash Escalation': 1,
+    'Plan Approval': 2,
+    Restored: 3,
+    Decision: 4,
+  };
+  const sortedNm = [...input.needsMe].sort(
+    (a, b) => priorityOrder[a.kind] - priorityOrder[b.kind],
+  );
+  if (sortedNm[0]) {
+    moves.push({
+      label: `Unblock ${sortedNm[0].sessionName}: ${sortedNm[0].title.slice(0, 64)}`,
+      type: 'nm',
+      id: sortedNm[0].id,
+    });
+  }
+
+  // 3. Collision or Stale alert
+  const topAlert =
+    input.alerts.find((a) => a.kind === 'Collision') ?? input.alerts[0];
+  if (topAlert) {
+    moves.push({
+      label: topAlert.title,
+      type: 'alert',
+      id: topAlert.id,
+    });
+  }
+
+  // Fill remaining slots up to 3 from extra Needs Me or open PRs
+  for (const nm of sortedNm.slice(1)) {
+    if (moves.length >= 3) break;
+    moves.push({
+      label: `Reply to ${nm.sessionName}: ${nm.title.slice(0, 64)}`,
+      type: 'nm',
+      id: nm.id,
+    });
+  }
+  for (const pr of input.openPrs) {
+    if (moves.length >= 3) break;
+    if (moves.some((m) => m.id === pr.id)) continue;
+    moves.push({
+      label: `Review PR #${pr.num} (${pr.ciText}): ${pr.title}`,
+      type: 'pr',
+      id: pr.id,
+    });
+  }
+
+  return moves.slice(0, 3);
+}
