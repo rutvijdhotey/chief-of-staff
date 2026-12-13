@@ -45,8 +45,14 @@ describe('antigravity collector', () => {
   });
 
   it('returns empty array gracefully when ANTIGRAVITY_LS_ADDRESS is unset or unreachable', async () => {
-    const res1 = await fetchAntigravityConversations({});
-    expect(res1).toEqual([]);
+    const prev = process.env.ANTIGRAVITY_LS_ADDRESS;
+    delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    try {
+      const res1 = await fetchAntigravityConversations({});
+      expect(res1).toEqual([]);
+    } finally {
+      if (prev !== undefined) process.env.ANTIGRAVITY_LS_ADDRESS = prev;
+    }
     const res2 = await fetchAntigravityConversations({
       lsAddress: '127.0.0.1:9999',
       csrfToken: 'tok',
