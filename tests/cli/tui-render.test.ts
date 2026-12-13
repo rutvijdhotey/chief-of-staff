@@ -4,6 +4,7 @@ import {
   renderCockpit,
   sanitizeTerminalText,
   stripAnsi,
+  visibleLength,
 } from '../../src/cli/tui-render.js';
 import type { ProjectSnapshot } from '../../src/types.js';
 
@@ -237,5 +238,40 @@ describe('tui-render', () => {
     expect(out).not.toContain('\x1b');
     expect(out).not.toContain('\x07');
     expect(out).toContain('Run rm -rf nextline');
+  });
+
+  it('closes OSC 8 hyperlinks on mid-link truncation, handles emoji/CJK width, and clamps width < 40', () => {
+    const narrowWidth = 28;
+    const snap = makeSnapshot({
+      prsOpen: [
+        {
+          id: 'pr-wide',
+          num: 123456789,
+          title: '🚀 Ship 日本語 cockpit ✅ with very long title',
+          branch: 'feat/wide',
+          diff: '+10 -2',
+          ci: 'pass',
+          ciText: 'pass',
+          summary: 'emoji test',
+          age: '1m',
+          url: 'https://github.com/org/repo/pull/123456789',
+        },
+      ],
+    });
+    const out = renderCockpit(snap, {
+      width: narrowWidth,
+      height: 40,
+      hyperlinks: true,
+    });
+    const lines = out.split('\n');
+    for (const line of lines) {
+      expect(visibleLength(line)).toBeLessThanOrEqual(narrowWidth);
+      // No lone UTF-16 surrogates
+      expect(line).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+      // Every opened OSC 8 link must be closed on the same line
+      const opens = (line.match(/\x1b\]8;;https?:\/\/[^\x07]+\x07/g) ?? []).length;
+      const closes = (line.match(/\x1b\]8;;\x07/g) ?? []).length;
+      expect(closes).toBe(opens);
+    }
   });
 });

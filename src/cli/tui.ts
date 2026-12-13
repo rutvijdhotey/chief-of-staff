@@ -1,5 +1,5 @@
 import type { ProjectSnapshot } from '../types.js';
-import { renderCockpit } from './tui-render.js';
+import { renderCockpit, renderConnectingScreen } from './tui-render.js';
 
 const MAX_SSE_BUFFER_BYTES = 2 * 1024 * 1024;
 const ENTER_ALT_SCREEN = '\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H';
@@ -15,16 +15,22 @@ export class SseEventParser {
   private buffer = '';
   private eventName = 'message';
   private dataLines: string[] = [];
+  private dataBytes = 0;
+  private droppingEvent = false;
 
-  constructor(private readonly onEvent: (ev: SseEvent) => void) {}
+  constructor(
+    private readonly onEvent: (ev: SseEvent) => void,
+    private readonly maxBytes = MAX_SSE_BUFFER_BYTES,
+  ) {}
 
   push(chunk: string): void {
     this.buffer += chunk;
-    if (this.buffer.length > MAX_SSE_BUFFER_BYTES) {
-      // Drop oversized runaway buffer safely
+    if (this.buffer.length > this.maxBytes) {
       this.buffer = '';
       this.eventName = 'message';
       this.dataLines = [];
+      this.dataBytes = 0;
+      this.droppingEvent = true;
       return;
     }
 
@@ -35,7 +41,7 @@ export class SseEventParser {
       if (line.endsWith('\r')) line = line.slice(0, -1);
 
       if (line === '') {
-        if (this.dataLines.length > 0) {
+        if (!this.droppingEvent && this.dataLines.length > 0) {
           this.onEvent({
             event: this.eventName,
             data: this.dataLines.join('\n'),
@@ -43,15 +49,25 @@ export class SseEventParser {
         }
         this.eventName = 'message';
         this.dataLines = [];
+        this.dataBytes = 0;
+        this.droppingEvent = false;
         continue;
       }
 
-      if (line.startsWith(':')) continue;
+      if (this.droppingEvent || line.startsWith(':')) continue;
       if (line.startsWith('event:')) {
         this.eventName = line.slice(6).trim() || 'message';
       } else if (line.startsWith('data:')) {
         const val = line.slice(5);
-        this.dataLines.push(val.startsWith(' ') ? val.slice(1) : val);
+        const text = val.startsWith(' ') ? val.slice(1) : val;
+        this.dataBytes += text.length + 1;
+        if (this.dataBytes > this.maxBytes) {
+          this.dataLines = [];
+          this.dataBytes = 0;
+          this.droppingEvent = true;
+          continue;
+        }
+        this.dataLines.push(text);
       }
     }
   }
@@ -100,37 +116,80 @@ export interface TuiStdinLike {
   off(event: 'data', listener: (chunk: Buffer | string) => void): unknown;
 }
 
+export interface DaemonConnectionInfo {
+  daemonUrl: string;
+  token: string;
+}
+
 export interface RunTerminalCockpitOptions {
   daemonUrl: string;
   token: string;
   initialRepo: string;
+  resolveDaemonState?: () => Promise<DaemonConnectionInfo | null>;
   fetchImpl?: typeof fetch;
   stdout?: TuiStdoutLike;
   stdin?: TuiStdinLike;
   openBrowser?: (url: string) => Promise<void>;
   reconnectDelayMs?: number;
+  fetchTimeoutMs?: number;
   noColor?: boolean;
 }
 
+class HttpStatusError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promise<void> {
-  const baseUrl = assertLoopbackDaemonUrl(opts.daemonUrl);
+  let baseUrl = assertLoopbackDaemonUrl(opts.daemonUrl);
+  let activeToken = opts.token;
   const fetchFn = opts.fetchImpl ?? fetch;
   const stdout = opts.stdout ?? process.stdout;
   const stdin = opts.stdin ?? process.stdin;
   const noColor = opts.noColor ?? Boolean(process.env.NO_COLOR);
   const baseReconnectMs = Math.max(20, opts.reconnectDelayMs ?? 1000);
+  const fetchTimeoutMs = Math.max(100, opts.fetchTimeoutMs ?? 5000);
 
-  const authHeaders = {
-    Authorization: `Bearer ${opts.token}`,
+  const lifecycle = new AbortController();
+
+  const authHeaders = () => ({
+    Authorization: `Bearer ${activeToken}`,
+  });
+
+  const makeRequestSignal = (extraSignal?: AbortSignal): AbortSignal => {
+    const signals: AbortSignal[] = [lifecycle.signal, AbortSignal.timeout(fetchTimeoutMs)];
+    if (extraSignal) signals.push(extraSignal);
+    return AbortSignal.any(signals);
   };
 
-  async function fetchProjects(signal?: AbortSignal): Promise<string[]> {
+  async function reloadDaemonStateIfAvailable(): Promise<boolean> {
+    if (!opts.resolveDaemonState) return false;
+    try {
+      const next = await opts.resolveDaemonState();
+      if (!next || !next.token.trim()) return false;
+      const validated = assertLoopbackDaemonUrl(next.daemonUrl);
+      const changed = validated !== baseUrl || next.token !== activeToken;
+      baseUrl = validated;
+      activeToken = next.token;
+      return changed;
+    } catch {
+      return false;
+    }
+  }
+
+  async function fetchProjects(extraSignal?: AbortSignal): Promise<string[]> {
     const res = await fetchFn(`${baseUrl}/api/projects`, {
-      headers: authHeaders,
+      headers: authHeaders(),
       redirect: 'error',
-      signal,
+      signal: makeRequestSignal(extraSignal),
     });
-    if (!res.ok) throw new Error(`Failed to fetch projects (HTTP ${res.status})`);
+    if (!res.ok) {
+      throw new HttpStatusError(res.status, `Failed to fetch projects (HTTP ${res.status})`);
+    }
     const body = (await res.json()) as { projects?: unknown };
     if (Array.isArray(body.projects)) {
       const list = body.projects.filter((p): p is string => typeof p === 'string' && p.length > 0);
@@ -139,13 +198,18 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     return [opts.initialRepo];
   }
 
-  async function fetchSnapshot(repoPath: string, signal?: AbortSignal): Promise<ProjectSnapshot> {
+  async function fetchSnapshot(
+    repoPath: string,
+    extraSignal?: AbortSignal,
+  ): Promise<ProjectSnapshot> {
     const res = await fetchFn(`${baseUrl}/api/snapshot?repo=${encodeURIComponent(repoPath)}`, {
-      headers: authHeaders,
+      headers: authHeaders(),
       redirect: 'error',
-      signal,
+      signal: makeRequestSignal(extraSignal),
     });
-    if (!res.ok) throw new Error(`Failed to fetch snapshot (HTTP ${res.status})`);
+    if (!res.ok) {
+      throw new HttpStatusError(res.status, `Failed to fetch snapshot (HTTP ${res.status})`);
+    }
     return (await res.json()) as ProjectSnapshot;
   }
 
@@ -175,7 +239,9 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
   let lastError: string | undefined;
   let generation = 0;
   let closing = false;
+  let enteredAltScreen = false;
   let activeSseController: AbortController | null = null;
+  let activeFetchController: AbortController | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let resolveExit: (() => void) | null = null;
 
@@ -183,19 +249,39 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     resolveExit = resolve;
   });
 
+  const safeWrite = (chunk: string) => {
+    try {
+      stdout.write(chunk);
+    } catch {
+      // Ignore EPIPE/closed stdout errors during render/shutdown
+    }
+  };
+
   const renderFrame = () => {
-    if (closing || !currentSnapshot) return;
-    const frame = renderCockpit(currentSnapshot, {
-      width: stdout.columns ?? 100,
-      height: stdout.rows ?? 30,
-      projects,
-      activeProjectIndex: activeIndex,
-      connectionState,
-      lastError,
-      noColor,
-      hyperlinks: !noColor,
-    });
-    stdout.write(`${HOME_CLEAR}${frame}`);
+    if (closing) return;
+    const width = stdout.columns ?? 100;
+    const height = stdout.rows ?? 30;
+    const frame = currentSnapshot
+      ? renderCockpit(currentSnapshot, {
+          width,
+          height,
+          projects,
+          activeProjectIndex: activeIndex,
+          connectionState,
+          lastError,
+          noColor,
+          hyperlinks: !noColor,
+        })
+      : renderConnectingScreen(projects[activeIndex] ?? opts.initialRepo, {
+          width,
+          height,
+          projects,
+          activeProjectIndex: activeIndex,
+          connectionState: 'reconnecting',
+          lastError,
+          noColor,
+        });
+    safeWrite(`${HOME_CLEAR}${frame}`);
   };
 
   const clearReconnectTimer = () => {
@@ -213,23 +299,40 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     }
   };
 
+  const abortInFlightFetch = () => {
+    if (activeFetchController) {
+      activeFetchController.abort();
+      activeFetchController = null;
+    }
+  };
+
   let cleaned = false;
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
     closing = true;
+    lifecycle.abort();
+    abortInFlightFetch();
     abortSse();
     stdin.off('data', onKeyData);
     stdout.off('resize', onResize);
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
+    process.off('SIGHUP', onSignal);
+    process.off('exit', cleanup);
     try {
       if (stdin.isTTY) stdin.setRawMode?.(false);
     } catch {
       // Ignore raw mode restore errors on closed TTY
     }
-    stdin.pause();
-    stdout.write(LEAVE_ALT_SCREEN);
+    try {
+      stdin.pause();
+    } catch {
+      // Ignore pause errors
+    }
+    if (enteredAltScreen) {
+      safeWrite(LEAVE_ALT_SCREEN);
+    }
     resolveExit?.();
   };
 
@@ -241,24 +344,42 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     renderFrame();
   };
 
-  const refreshActiveRepo = async (expectedGen: number) => {
+  const refreshActiveRepo = async (expectedGen: number): Promise<void> => {
+    abortInFlightFetch();
+    const fetchCtrl = new AbortController();
+    activeFetchController = fetchCtrl;
     const repo = projects[activeIndex] ?? opts.initialRepo;
-    try {
+
+    const attemptLoad = async () => {
       const [projList, snap] = await Promise.all([
-        fetchProjects().catch(() => projects),
-        fetchSnapshot(repo),
+        fetchProjects(fetchCtrl.signal).catch(() => projects),
+        fetchSnapshot(repo, fetchCtrl.signal),
       ]);
+      return { projList, snap };
+    };
+
+    try {
+      let result: { projList: string[]; snap: ProjectSnapshot };
+      try {
+        result = await attemptLoad();
+      } catch (err) {
+        if (closing || expectedGen !== generation || fetchCtrl.signal.aborted) return;
+        const rotated = await reloadDaemonStateIfAvailable();
+        if (!rotated) throw err;
+        result = await attemptLoad();
+      }
+
       if (closing || expectedGen !== generation) return;
-      if (projList.length > 0) {
-        projects = projList;
+      if (result.projList.length > 0) {
+        projects = result.projList;
         const found = projects.indexOf(repo);
         activeIndex = found >= 0 ? found : 0;
       }
-      currentSnapshot = snap;
+      currentSnapshot = result.snap;
       lastError = undefined;
       renderFrame();
     } catch (err) {
-      if (closing || expectedGen !== generation) return;
+      if (closing || expectedGen !== generation || fetchCtrl.signal.aborted) return;
       connectionState = 'reconnecting';
       lastError = err instanceof Error ? err.message : 'Unable to reach daemon';
       renderFrame();
@@ -275,15 +396,15 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     try {
       const res = await fetchFn(`${baseUrl}/api/events?repo=${encodeURIComponent(repo)}`, {
         headers: {
-          ...authHeaders,
+          ...authHeaders(),
           Accept: 'text/event-stream',
         },
         redirect: 'error',
-        signal: controller.signal,
+        signal: AbortSignal.any([lifecycle.signal, controller.signal]),
       });
 
       if (!res.ok || !res.body) {
-        throw new Error(`SSE stream failed (HTTP ${res.status})`);
+        throw new HttpStatusError(res.status, `SSE stream failed (HTTP ${res.status})`);
       }
 
       if (closing || expectedGen !== generation) return;
@@ -324,6 +445,7 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     }
 
     if (closing || expectedGen !== generation) return;
+    await reloadDaemonStateIfAvailable();
     connectionState = 'reconnecting';
     renderFrame();
     const delay = Math.min(10_000, baseReconnectMs * 2 ** Math.min(attempt, 4));
@@ -336,8 +458,10 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
   const switchToRepo = () => {
     generation += 1;
     const gen = generation;
+    abortInFlightFetch();
     abortSse();
     connectionState = 'reconnecting';
+    renderFrame();
     void refreshActiveRepo(gen).then(() => {
       if (!closing && gen === generation) {
         void connectSse(gen, 0);
@@ -373,19 +497,25 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     }
   };
 
-  stdout.write(ENTER_ALT_SCREEN);
-  if (stdin.isTTY) stdin.setRawMode?.(true);
-  stdin.resume();
-  stdin.on('data', onKeyData);
-  stdout.on('resize', onResize);
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
-
   try {
+    safeWrite(ENTER_ALT_SCREEN);
+    enteredAltScreen = true;
+    if (stdin.isTTY) stdin.setRawMode?.(true);
+    stdin.resume();
+    stdin.on('data', onKeyData);
+    stdout.on('resize', onResize);
+    process.on('SIGINT', onSignal);
+    process.on('SIGTERM', onSignal);
+    process.on('SIGHUP', onSignal);
+    process.on('exit', cleanup);
+
+    // Immediately render connecting screen so startup never shows a blank terminal
+    renderFrame();
+
     const initialGen = generation;
     try {
       const list = await fetchProjects();
-      if (list.length > 0) {
+      if (!closing && list.length > 0) {
         projects = list;
         const found = projects.indexOf(opts.initialRepo);
         activeIndex = found >= 0 ? found : 0;
@@ -395,7 +525,9 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
       activeIndex = 0;
     }
 
-    await refreshActiveRepo(initialGen);
+    if (!closing) {
+      await refreshActiveRepo(initialGen);
+    }
     if (!closing) {
       void connectSse(initialGen, 0);
     }

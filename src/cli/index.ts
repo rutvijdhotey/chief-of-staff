@@ -14,7 +14,7 @@ import {
 import { startCosServer } from '../server/http.js';
 import { runCosMcpServer } from '../mcp/server.js';
 import { installClaudeConfig, installClaudeSlashCommand, installMcpConfig } from './init.js';
-import { runTerminalCockpit } from './tui.js';
+import { assertLoopbackDaemonUrl, runTerminalCockpit } from './tui.js';
 
 const execFileAsync = promisify(execFile);
 const DAEMON_DIR = join(homedir(), '.cos-dash');
@@ -48,17 +48,8 @@ function isValidDaemonState(raw: unknown): raw is DaemonState {
     return false;
   }
   try {
-    const parsed = new URL(s.url);
-    return (
-      parsed.protocol === 'http:' &&
-      parsed.hostname === '127.0.0.1' &&
-      parsed.port === String(s.port) &&
-      parsed.pathname === '/' &&
-      !parsed.username &&
-      !parsed.password &&
-      !parsed.search &&
-      !parsed.hash
-    );
+    const validated = assertLoopbackDaemonUrl(s.url);
+    return validated === `http://127.0.0.1:${s.port}`;
   } catch {
     return false;
   }
@@ -251,6 +242,11 @@ async function watchCockpit(repoPath: string): Promise<void> {
     daemonUrl: state.url,
     token: state.token,
     initialRepo: canonicalRepo,
+    resolveDaemonState: async () => {
+      const next = await readDaemonState();
+      if (!next || !isPidAlive(next.pid)) return null;
+      return { daemonUrl: next.url, token: next.token };
+    },
     openBrowser: openUrlInBrowser,
   });
 }

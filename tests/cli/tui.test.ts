@@ -95,6 +95,19 @@ describe('SseEventParser', () => {
 
     expect(events).toEqual([{ event: 'snapshot', data: '{"project":"cos"}' }]);
   });
+
+  it('drops oversized multi-line data accumulation and resumes cleanly on next event', () => {
+    const events: Array<{ event: string; data: string }> = [];
+    const parser = new SseEventParser((ev) => events.push(ev), 40);
+
+    parser.push('event: snapshot\n');
+    parser.push('data: 0123456789012345678901234\n');
+    parser.push('data: 0123456789012345678901234\n');
+    parser.push('\n');
+    parser.push('event: snapshot\ndata: {"ok":true}\n\n');
+
+    expect(events).toEqual([{ event: 'snapshot', data: '{"ok":true}' }]);
+  });
 });
 
 describe('assertLoopbackDaemonUrl', () => {
@@ -287,5 +300,177 @@ describe('runTerminalCockpit', () => {
     await runPromise;
 
     expect(stdout.output.endsWith('\x1b[?25h\x1b[?1049l')).toBe(true);
+  });
+
+  it('renders RECONNECTING screen on initial fetch failure, supports r/resize, and restores on SIGINT', async () => {
+    const stdout = new FakeStdout({ isTTY: true, columns: 120, rows: 32 });
+    const stdin = new FakeStdin();
+    let snapCalls = 0;
+
+    const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const s = String(url);
+      if (s.includes('/api/projects')) {
+        return new Response(JSON.stringify({ projects: ['/tmp/cos'] }), { status: 200 });
+      }
+      if (s.includes('/api/snapshot')) {
+        snapCalls += 1;
+        if (snapCalls === 1) {
+          throw new Error('Daemon temporarily unavailable');
+        }
+        return new Response(JSON.stringify(makeSnapshot(`cos-refresh-${snapCalls}`, '/tmp/cos')), {
+          status: 200,
+        });
+      }
+      if (s.includes('/api/events')) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init?.signal?.addEventListener('abort', () => {
+              try {
+                controller.close();
+              } catch {
+                // already closed
+              }
+            });
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${s}`);
+    });
+
+    const runPromise = runTerminalCockpit({
+      daemonUrl: 'http://127.0.0.1:4848',
+      token: 'secret-token',
+      initialRepo: '/tmp/cos',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      stdout,
+      stdin,
+      reconnectDelayMs: 50,
+    });
+
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('RECONNECTING');
+      expect(stdout.output).toContain('Daemon temporarily unavailable');
+    });
+
+    // Press 'r' to force snapshot refresh
+    stdin.emit('data', Buffer.from('r'));
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('cos-refresh-2');
+    });
+
+    // Trigger resize event at narrow width
+    const beforeResizeLen = stdout.chunks.length;
+    stdout.columns = 72;
+    stdout.emit('resize');
+    expect(stdout.chunks.length).toBeGreaterThan(beforeResizeLen);
+
+    // Trigger SIGINT cleanup
+    process.emit('SIGINT');
+    await runPromise;
+    expect(stdout.output.endsWith('\x1b[?25h\x1b[?1049l')).toBe(true);
+  });
+
+  it('recovers from mid-session daemon restart (401 + token/port rotation)', async () => {
+    const stdout = new FakeStdout({ isTTY: true, columns: 100, rows: 30 });
+    const stdin = new FakeStdin();
+
+    const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const s = String(url);
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      if (!s.startsWith('http://127.0.0.1:4849') || auth !== 'Bearer new-token') {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
+      }
+      if (s.includes('/api/projects')) {
+        return new Response(JSON.stringify({ projects: ['/tmp/cos'] }), { status: 200 });
+      }
+      if (s.includes('/api/snapshot')) {
+        return new Response(JSON.stringify(makeSnapshot('cos-rotated', '/tmp/cos')), { status: 200 });
+      }
+      if (s.includes('/api/events')) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init?.signal?.addEventListener('abort', () => {
+              try {
+                controller.close();
+              } catch {
+                // already closed
+              }
+            });
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${s}`);
+    });
+
+    const runPromise = runTerminalCockpit({
+      daemonUrl: 'http://127.0.0.1:4848',
+      token: 'old-token',
+      initialRepo: '/tmp/cos',
+      resolveDaemonState: async () => ({
+        daemonUrl: 'http://127.0.0.1:4849',
+        token: 'new-token',
+      }),
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      stdout,
+      stdin,
+      reconnectDelayMs: 20,
+    });
+
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('cos-rotated');
+    });
+
+    stdin.emit('data', Buffer.from('q'));
+    await runPromise;
+    expect(stdout.output.endsWith('\x1b[?25h\x1b[?1049l')).toBe(true);
+  });
+
+  it('exits promptly on q even when initial fetchSnapshot stalls and restores terminal on setup throw', async () => {
+    const stdout = new FakeStdout({ isTTY: true, columns: 100, rows: 30 });
+    const stdin = new FakeStdin();
+
+    const stalledFetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+      });
+    });
+
+    const runPromise = runTerminalCockpit({
+      daemonUrl: 'http://127.0.0.1:4848',
+      token: 'secret-token',
+      initialRepo: '/tmp/cos',
+      fetchImpl: stalledFetch as unknown as typeof fetch,
+      stdout,
+      stdin,
+      fetchTimeoutMs: 5000,
+    });
+
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('Connecting to Chief of Staff daemon');
+    });
+
+    stdin.emit('data', Buffer.from('q'));
+    await runPromise;
+    expect(stdout.output.endsWith('\x1b[?25h\x1b[?1049l')).toBe(true);
+
+    // Verify terminal restore when setRawMode(true) throws during setup
+    const stdout2 = new FakeStdout({ isTTY: true, columns: 100, rows: 30 });
+    const throwingStdin = new FakeStdin();
+    throwingStdin.setRawMode = (flag: boolean) => {
+      if (flag) throw new Error('TTY raw mode unavailable');
+    };
+    await expect(
+      runTerminalCockpit({
+        daemonUrl: 'http://127.0.0.1:4848',
+        token: 'secret-token',
+        initialRepo: '/tmp/cos',
+        fetchImpl: stalledFetch as unknown as typeof fetch,
+        stdout: stdout2,
+        stdin: throwingStdin,
+      }),
+    ).rejects.toThrow('TTY raw mode unavailable');
+    expect(stdout2.output.endsWith('\x1b[?25h\x1b[?1049l')).toBe(true);
   });
 });

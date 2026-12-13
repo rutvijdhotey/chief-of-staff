@@ -70,13 +70,88 @@ function makePalette(noColor: boolean): Palette {
   };
 }
 
-function visibleLength(text: string): number {
-  return stripAnsi(text).length;
+/**
+ * Zero-dependency terminal display width for a single Unicode code point.
+ * Handles combining marks (0), ASCII/Latin/box-drawing (1), and CJK/Fullwidth/Emoji (2).
+ */
+export function charDisplayWidth(cp: number): number {
+  if (cp === 0) return 0;
+  // Combining marks & variation selectors & ZWJ
+  if (
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f) ||
+    cp === 0x200d
+  ) {
+    return 0;
+  }
+  // Wide CJK, Hangul, Fullwidth forms, and common emoji blocks
+  if (
+    cp >= 0x1100 &&
+    (cp <= 0x115f ||
+      cp === 0x2329 ||
+      cp === 0x232a ||
+      (cp >= 0x231a && cp <= 0x231b) ||
+      (cp >= 0x23e9 && cp <= 0x23f3) ||
+      (cp >= 0x25fd && cp <= 0x25fe) ||
+      (cp >= 0x2614 && cp <= 0x2615) ||
+      (cp >= 0x2648 && cp <= 0x2653) ||
+      cp === 0x267f ||
+      cp === 0x2693 ||
+      cp === 0x26a1 ||
+      (cp >= 0x26aa && cp <= 0x26ab) ||
+      (cp >= 0x26bd && cp <= 0x26be) ||
+      (cp >= 0x26c4 && cp <= 0x26c5) ||
+      cp === 0x26ce ||
+      cp === 0x26d4 ||
+      cp === 0x26ea ||
+      (cp >= 0x26f2 && cp <= 0x26f3) ||
+      cp === 0x26f5 ||
+      cp === 0x26fa ||
+      cp === 0x26fd ||
+      cp === 0x2705 ||
+      (cp >= 0x270a && cp <= 0x270b) ||
+      cp === 0x2728 ||
+      cp === 0x274c ||
+      cp === 0x274e ||
+      (cp >= 0x2753 && cp <= 0x2755) ||
+      cp === 0x2757 ||
+      (cp >= 0x2795 && cp <= 0x2797) ||
+      cp === 0x27b0 ||
+      cp === 0x27bf ||
+      (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+      (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe10 && cp <= 0xfe19) ||
+      (cp >= 0xfe30 && cp <= 0xfe6f) ||
+      (cp >= 0xff00 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) ||
+      (cp >= 0x1f300 && cp <= 0x1faff) ||
+      (cp >= 0x20000 && cp <= 0x3fffd))
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+export function visibleLength(text: string): number {
+  const plain = stripAnsi(text);
+  let width = 0;
+  for (let i = 0; i < plain.length; ) {
+    const cp = plain.codePointAt(i) ?? 0;
+    width += charDisplayWidth(cp);
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return width;
 }
 
 /**
- * Truncates a string (which may contain ANSI escapes) to at most `maxCols` visible columns.
- * Always resets ANSI styles if truncation occurs inside a styled sequence.
+ * Truncates a string (which may contain ANSI SGR & OSC 8 escapes) to at most `maxCols`
+ * visible terminal columns without splitting UTF-16 surrogate pairs or leaking open
+ * ANSI/OSC 8 sequences.
  */
 function truncateAnsi(text: string, maxCols: number): string {
   if (maxCols <= 0) return '';
@@ -86,26 +161,37 @@ function truncateAnsi(text: string, maxCols: number): string {
   let out = '';
   let vis = 0;
   let i = 0;
-  let hasAnsi = false;
+  let hasSgr = false;
+  let openOsc8 = false;
 
-  while (i < text.length && vis < limit) {
+  while (i < text.length) {
     if (text[i] === '\x1b') {
       ANSI_PATTERN.lastIndex = i;
       const match = ANSI_PATTERN.exec(text);
       if (match && match.index === i) {
-        out += match[0];
-        i += match[0].length;
-        hasAnsi = true;
+        const seq = match[0];
+        if (seq.startsWith('\x1b]8;;')) {
+          openOsc8 = seq !== '\x1b]8;;\x07' && seq !== '\x1b]8;;\x1b\\';
+        } else if (seq.startsWith('\x1b[')) {
+          hasSgr = seq !== '\x1b[0m';
+        }
+        out += seq;
+        i += seq.length;
         continue;
       }
     }
-    out += text[i];
-    vis += 1;
-    i += 1;
+    const cp = text.codePointAt(i) ?? 0;
+    const step = cp > 0xffff ? 2 : 1;
+    const cw = charDisplayWidth(cp);
+    if (vis + cw > limit) break;
+    out += text.slice(i, i + step);
+    vis += cw;
+    i += step;
   }
 
+  if (openOsc8) out += '\x1b]8;;\x07';
   if (maxCols > 1) out += '…';
-  if (hasAnsi) out += '\x1b[0m';
+  if (hasSgr) out += '\x1b[0m';
   return out;
 }
 
@@ -153,7 +239,7 @@ function renderPulseLines(snap: ProjectSnapshot, width: number, p: Palette): str
 
   // Project Altitude
   lines.push(sectionHeader('ALTITUDE', width, p));
-  const barWidth = Math.max(8, Math.min(18, width - 20));
+  const barWidth = Math.max(4, Math.min(18, width - 20));
   const bar = renderProgressBar(snap.progress.overallPct, barWidth, p);
   lines.push(
     ` ${bar} ${p.bold(`${snap.progress.overallPct}%`)} (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})`,
@@ -206,24 +292,29 @@ function renderMainLines(
   if (snap.alerts.length > 0) {
     lines.push(sectionHeader(`ALERTS (${snap.alerts.length})`, width, p));
     for (const a of snap.alerts.slice(0, 3)) {
-      const badge = a.severity === 'red' ? p.red(`[${a.kind.toUpperCase()}]`) : p.amber(`[${a.kind.toUpperCase()}]`);
-      lines.push(` ${badge} ${sanitizeTerminalText(a.title)} ${p.dim(`— ${sanitizeTerminalText(a.detail)}`)}`);
+      const safeKind = sanitizeTerminalText(a.kind).toUpperCase();
+      const badge = a.severity === 'red' ? p.red(`[${safeKind}]`) : p.amber(`[${safeKind}]`);
+      lines.push(
+        ` ${badge} ${sanitizeTerminalText(a.title)} ${p.dim(`— ${sanitizeTerminalText(a.detail)}`)}`,
+      );
     }
     lines.push('');
   }
 
   // Needs Me
-  const autoNote = snap.autoResolved.length > 0 ? ` · ${snap.autoResolved.length} auto-resolved` : '';
+  const autoNote =
+    snap.autoResolved.length > 0 ? ` · ${snap.autoResolved.length} auto-resolved` : '';
   lines.push(sectionHeader(`NEEDS ME (${snap.needsMe.length}${autoNote})`, width, p));
   if (snap.needsMe.length === 0) {
     lines.push(p.green(' ✓ All clear — nothing waiting on you'));
   } else {
     for (const item of snap.needsMe.slice(0, 5)) {
       const toolTag = item.tool === 'claude' ? p.magenta('CLAUDE') : p.cyan('AGY');
+      const safeKind = sanitizeTerminalText(item.kind);
       const kindTag =
         item.kind === 'Permission' || item.kind === 'Thrash Escalation'
-          ? p.red(item.kind)
-          : p.amber(item.kind);
+          ? p.red(safeKind)
+          : p.amber(safeKind);
       const age = p.dim(sanitizeTerminalText(item.age));
       lines.push(
         ` [${toolTag}] ${kindTag} ${p.bold(sanitizeTerminalText(item.sessionName))} ${age} — ${sanitizeTerminalText(item.title)}`,
@@ -239,12 +330,13 @@ function renderMainLines(
   } else {
     for (const ag of snap.agents.slice(0, 6)) {
       const toolTag = ag.tool === 'claude' ? p.magenta('CLD') : p.cyan('AGY');
+      const safeWorkType = sanitizeTerminalText(ag.workType);
       const wt =
         ag.workType === 'Blocked'
-          ? p.red(ag.workType)
+          ? p.red(safeWorkType)
           : ag.workType === 'Reviewing' || ag.workType === 'Testing'
-            ? p.green(ag.workType)
-            : p.amber(ag.workType);
+            ? p.green(safeWorkType)
+            : p.amber(safeWorkType);
       const colFlag = ag.collision ? p.red(' [COLLISION]') : '';
       const pct = p.dim(`${Math.round(ag.progressPct)}%`);
       const filePart = ag.file ? p.dim(` (${sanitizeTerminalText(ag.file)})`) : '';
@@ -286,9 +378,43 @@ function renderMainLines(
   return lines.map((l) => padRightAnsi(l, width));
 }
 
+export function renderConnectingScreen(
+  repoPath: string,
+  opts: TuiRenderOptions,
+): string {
+  const width = Math.max(1, Math.floor(opts.width || 80));
+  const height = Math.max(4, Math.floor(opts.height || 24));
+  const p = makePalette(Boolean(opts.noColor));
+  const repoLabel = sanitizeTerminalText(repoPath.split(/[\\/]/).filter(Boolean).pop() || repoPath);
+
+  const leftHeader = `${p.bold(p.cyan('cos://'))} ${p.bold(repoLabel)}`;
+  const rightHeader = p.amber('◌ RECONNECTING');
+  const gap = Math.max(1, width - visibleLength(leftHeader) - visibleLength(rightHeader));
+  const headerLine = truncateAnsi(leftHeader + ' '.repeat(gap) + rightHeader, width);
+  const dividerLine = p.dim('═'.repeat(width));
+
+  const body: string[] = [
+    p.amber(' Connecting to Chief of Staff daemon…'),
+  ];
+  if (opts.lastError) {
+    body.push(p.amber(` ! ${sanitizeTerminalText(opts.lastError)}`));
+  }
+
+  const footerSep = p.dim('─'.repeat(width));
+  const footerText = truncateAnsi(
+    ` ${p.dim('READ-ONLY')}  ${p.bold('[r]')} retry  ${p.bold('[q]')} quit`,
+    width,
+  );
+
+  const maxBody = Math.max(1, height - 4);
+  return [headerLine, dividerLine, ...body.slice(0, maxBody), footerSep, footerText]
+    .map((line) => truncateAnsi(line, width))
+    .join('\n');
+}
+
 export function renderCockpit(snapshot: ProjectSnapshot, opts: TuiRenderOptions): string {
-  const width = Math.max(40, Math.floor(opts.width || 80));
-  const height = Math.max(12, Math.floor(opts.height || 24));
+  const width = Math.max(1, Math.floor(opts.width || 80));
+  const height = Math.max(4, Math.floor(opts.height || 24));
   const noColor = Boolean(opts.noColor);
   const hyperlinks = Boolean(opts.hyperlinks) && !noColor;
   const p = makePalette(noColor);

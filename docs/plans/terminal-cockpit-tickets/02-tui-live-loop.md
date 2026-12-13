@@ -1,6 +1,6 @@
 # 02: Live daemon SSE client, alt-screen loop & CLI wiring
 
-**Plan:** `D14` (`feat/terminal-cockpit`) · **D-rows:** D2, D3, D12, D13, D14 · **Status:** To do
+**Plan:** `D14` (`feat/terminal-cockpit`) · **D-rows:** D2, D3, D12, D13, D14 · **Status:** Done
 **Blocked by:** 01
 **Needs Rutvij:** No
 
@@ -16,10 +16,10 @@ Create `src/cli/tui.ts` and wire `cos watch` / `cos tui` in `src/cli/index.ts`:
 - Wire `cos watch` and `cos tui` (alias) in `src/cli/index.ts` and update usage text.
 
 ## Acceptance criteria
-- [ ] `cos watch` and `cos tui` launch the read-only live terminal cockpit connected to the local daemon (auto-starting and registering `repoPath` per D13).
-- [ ] Keys `p`, `o`, `r`, `q` / `Ctrl+C` work cleanly; terminal alt-screen and cursor are always restored on exit or error.
-- [ ] Non-TTY stdout renders one clean frame and exits `0` without ANSI alt-screen sequences.
-- [ ] Tests: `tests/cli/tui.test.ts` passes covering SSE chunked/partial frame parsing, malformed JSON resilience, project cycling, key dispatch, non-TTY one-shot rendering, and guaranteed terminal cleanup on exit.
-- [ ] Failure cases: daemon unreachable/disconnects mid-session (shows reconnecting banner in header and retries with backoff, never crashes); malformed/truncated SSE `data:` line (skipped cleanly); non-TTY pipe (single frame + exit 0); invalid/non-loopback daemon state in `daemon.json` (rejected per D12).
-- [ ] `security-reviewer` subagent run and findings fixed or reported (touches daemon bearer-token client, `daemon.json` validation, and terminal escape handling).
-- [ ] Fresh `adversarial-reviewer` subagent run and findings fixed, rejected, or raised.
+- [x] `cos watch` and `cos tui` launch the read-only live terminal cockpit connected to the local daemon (auto-starting and registering `repoPath` per D13).
+- [x] Keys `p`, `o`, `r`, `q` / `Ctrl+C` work cleanly; terminal alt-screen and cursor are always restored on exit or error.
+- [x] Non-TTY stdout renders one clean frame and exits `0` without ANSI alt-screen sequences.
+- [x] Tests: `tests/cli/tui.test.ts` passes covering SSE chunked/partial frame parsing, malformed JSON resilience, project cycling, key dispatch, non-TTY one-shot rendering, and guaranteed terminal cleanup on exit.
+- [x] Failure cases: daemon unreachable/disconnects mid-session (shows reconnecting banner in header and retries with backoff, never crashes); malformed/truncated SSE `data:` line (skipped cleanly); non-TTY pipe (single frame + exit 0); invalid/non-loopback daemon state in `daemon.json` (rejected per D12).
+- [x] `security-reviewer` subagent run and findings fixed or reported (touches daemon bearer-token client, `daemon.json` validation, and terminal escape handling).
+- [x] Fresh `adversarial-reviewer` subagent run and findings fixed, rejected, or raised.
