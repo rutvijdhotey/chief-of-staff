@@ -1,0 +1,334 @@
+import type { NeedsMeKind, ProjectSnapshot, ToolKind } from '../src/types.js';
+
+export interface CockpitUiState {
+  projects: string[];
+  selectedItemId: string | null;
+  cmdFilter: string;
+  mergeConfirmId: string | null;
+}
+
+export function escapeHtml(str: string): string {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function safeHref(url: string): string {
+  if (/^https?:\/\//i.test(url) || /^conversation:\/\//i.test(url)) {
+    return escapeHtml(url);
+  }
+  return '#';
+}
+
+function toolBadge(tool: ToolKind): string {
+  return tool === 'claude'
+    ? '<span class="badge badge-claude">Claude Code</span>'
+    : '<span class="badge badge-agy">Antigravity</span>';
+}
+
+function kindBadge(kind: NeedsMeKind): string {
+  const map: Record<NeedsMeKind, string> = {
+    Decision: 'badge-purple',
+    'Plan Approval': 'badge-neutral',
+    'Thrash Escalation': 'badge-red',
+    Permission: 'badge-amber',
+    Restored: 'badge-amber',
+  };
+  return `<span class="badge ${map[kind] ?? 'badge-neutral'}">${escapeHtml(kind)}</span>`;
+}
+
+export function renderCockpitHtml(
+  snap: ProjectSnapshot,
+  ui: CockpitUiState,
+): string {
+  const q = ui.cmdFilter.trim().toLowerCase();
+  const filteredNm = snap.needsMe.filter(
+    (nm) =>
+      !q ||
+      nm.title.toLowerCase().includes(q) ||
+      nm.ticket.toLowerCase().includes(q) ||
+      nm.kind.toLowerCase().includes(q),
+  );
+  const filteredPr = snap.prsOpen.filter(
+    (pr) =>
+      !q ||
+      pr.title.toLowerCase().includes(q) ||
+      String(pr.num).includes(q) ||
+      pr.branch.toLowerCase().includes(q),
+  );
+
+  const selected =
+    snap.needsMe.find((x) => x.id === ui.selectedItemId) ??
+    filteredNm[0] ??
+    null;
+
+  const projectOptions = (ui.projects.length ? ui.projects : [snap.repoPath])
+    .map((p) => {
+      const label = p.split('/').filter(Boolean).pop() ?? p;
+      const sel = p === snap.repoPath ? 'selected' : '';
+      return `<option value="${escapeHtml(p)}" ${sel}>${escapeHtml(label)}</option>`;
+    })
+    .join('');
+
+  const movesHtml = snap.moves.length
+    ? snap.moves
+        .map(
+          (m, i) => `
+          <div class="move-card" data-move-type="${escapeHtml(m.type)}" data-move-id="${escapeHtml(m.id)}">
+            <span class="mono" style="color:var(--accent);">${i + 1}.</span> ${escapeHtml(m.label)}
+          </div>`,
+        )
+        .join('')
+    : '<div class="badge badge-green">All clear</div>';
+
+  const phasesHtml = snap.progress.phases.length
+    ? snap.progress.phases
+        .map(
+          (ph) => `
+          <div style="margin-bottom:8px;">
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">
+              <span class="${ph.current ? '' : 'muted'}">${escapeHtml(ph.name)}</span>
+              <span class="mono dim">${ph.pct}%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill ${ph.pct === 100 ? 'green' : ''}" style="width:${ph.pct}%"></div>
+            </div>
+          </div>`,
+        )
+        .join('')
+    : '<div class="dim" style="font-size:11.5px;">No tracked phases yet</div>';
+
+  const thrashHtml = snap.telemetry.thrashCallouts.length
+    ? snap.telemetry.thrashCallouts
+        .map(
+          (t) => `
+          <div class="thrash-card">
+            <strong>${escapeHtml(t.sessionName)}</strong><br/>
+            <span class="muted">${escapeHtml(t.detail)}</span>
+          </div>`,
+        )
+        .join('')
+    : '<div class="dim" style="font-size:11.5px;">No thrash loops in 24h</div>';
+
+  const shippedHtml = snap.prsMerged.length
+    ? snap.prsMerged
+        .map(
+          (pr) => `
+          <div style="font-size:11.5px;padding:4px 0;border-bottom:1px solid #1b202b;">
+            <span class="mono dim">#${pr.num}</span> ${escapeHtml(pr.title)} <span class="dim">· ${escapeHtml(pr.mergedAt)}</span>
+          </div>`,
+        )
+        .join('')
+    : '<div class="dim" style="font-size:11.5px;">No PRs merged in last 24h</div>';
+
+  const alertsHtml = snap.alerts
+    .map(
+      (a) => `
+      <div class="alert-strip ${a.severity === 'red' ? 'red' : ''}">
+        <span class="mono" style="font-size:11.5px;">[${escapeHtml(a.kind.toUpperCase())}] ${escapeHtml(a.title)} — ${escapeHtml(a.detail)}</span>
+      </div>`,
+    )
+    .join('');
+
+  const needsMeRows = filteredNm.length
+    ? filteredNm
+        .map(
+          (nm) => `
+          <tr class="clickable ${selected && nm.id === selected.id ? 'selected' : ''}" data-select-nm="${escapeHtml(nm.id)}">
+            <td>${kindBadge(nm.kind)}</td>
+            <td>${toolBadge(nm.tool)}</td>
+            <td class="mono">${escapeHtml(nm.ticket)}</td>
+            <td><strong>${escapeHtml(nm.title)}</strong></td>
+            <td class="dim">${escapeHtml(nm.age)}</td>
+            <td><button class="btn btn-xs" data-dismiss="${escapeHtml(nm.id)}">Dismiss</button></td>
+          </tr>`,
+        )
+        .join('')
+    : '<tr><td colspan="6" style="color:var(--green);padding:10px;">✓ Inbox clear</td></tr>';
+
+  const auditTrayHtml = `
+    <details class="audit-tray">
+      <summary>
+        <span>Auto-resolved (${snap.autoResolved.length}) — suppressed via cross-chat memory &amp; merged PRs</span>
+        <span class="dim">Click to inspect / restore</span>
+      </summary>
+      ${
+        snap.autoResolved.length
+          ? snap.autoResolved
+              .map(
+                (ar) => `
+                <div class="audit-row">
+                  <div>
+                    ${toolBadge(ar.tool)} <span class="mono dim">${escapeHtml(ar.ticket)}</span>
+                    <strong>${escapeHtml(ar.title)}</strong>
+                    <div class="dim">${escapeHtml(ar.reason)}</div>
+                  </div>
+                  <button class="btn btn-xs" data-restore="${escapeHtml(ar.id)}">Restore</button>
+                </div>`,
+              )
+              .join('')
+          : '<div class="dim" style="margin-top:6px;font-size:11.5px;">Nothing auto-resolved yet.</div>'
+      }
+    </details>`;
+
+  const openPrRows = filteredPr.length
+    ? filteredPr
+        .map(
+          (pr) => `
+          <tr>
+            <td class="mono">#${pr.num}</td>
+            <td>
+              <strong>${escapeHtml(pr.title)}</strong>
+              <div class="dim" style="font-size:11px;">${escapeHtml(pr.diff)} · ${escapeHtml(pr.summary)}</div>
+            </td>
+            <td>
+              <span class="badge ${pr.ci === 'pass' ? 'badge-green' : pr.ci === 'fail' ? 'badge-red' : 'badge-amber'}">
+                ${pr.ci === 'pass' ? 'PASS' : pr.ci === 'fail' ? 'FAIL' : 'PEND'}
+              </span>
+            </td>
+            <td style="white-space:nowrap;">
+              <button class="btn btn-xs ${pr.ci === 'pass' ? 'btn-green' : 'btn-amber'}" data-merge-pr="${pr.num}" data-merge-ci="${pr.ci}" data-merge-id="${escapeHtml(pr.id)}">
+                ${ui.mergeConfirmId === pr.id ? 'Sure?' : 'Merge'}
+              </button>
+              <a class="btn btn-xs" href="${safeHref(pr.url)}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+            </td>
+          </tr>`,
+        )
+        .join('')
+    : `<tr><td colspan="4" class="dim">${snap.ghAvailable ? 'No open PRs' : 'gh CLI unavailable (degraded mode)'}</td></tr>`;
+
+  const agentRows = snap.agents.length
+    ? snap.agents
+        .map(
+          (ag) => `
+          <tr>
+            <td>${toolBadge(ag.tool)}<div class="mono dim" style="font-size:10.5px;margin-top:2px;">${escapeHtml(ag.name)}</div></td>
+            <td>
+              <span class="mono">${escapeHtml(ag.ticket)}</span> ${escapeHtml(ag.summary)}
+              <div class="dim mono" style="font-size:10.5px;">${escapeHtml(ag.file)} ${ag.collision ? '<span style="color:var(--red);">⚠</span>' : ''}</div>
+            </td>
+            <td style="width:110px;">
+              <div class="progress-track"><div class="progress-fill ${ag.workType === 'Blocked' ? 'amber' : 'green'}" style="width:${ag.progressPct}%"></div></div>
+              <div class="mono dim" style="font-size:10.5px;margin-top:2px;">${escapeHtml(ag.workType)} · ${ag.progressPct}%</div>
+            </td>
+          </tr>`,
+        )
+        .join('')
+    : '<tr><td colspan="3" class="dim">No active agent sessions detected</td></tr>';
+
+  const terminalHtml = selected
+    ? `
+      <div class="terminal-head">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span class="dot dot-accent"></span>
+          ${toolBadge(selected.tool)}
+          <span class="mono">${escapeHtml(selected.sessionId)}</span>
+          <span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">— ${escapeHtml(selected.title)}</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          ${selected.quickReplies
+            .map(
+              (qr) =>
+                `<button class="chip" data-quick-reply="${escapeHtml(selected.id)}" data-reply-text="${escapeHtml(qr)}">↵ ${escapeHtml(qr)}</button>`,
+            )
+            .join('')}
+        </div>
+      </div>
+      <div class="terminal-log">
+        ${selected.logTail.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}
+      </div>
+      <div class="terminal-input-row">
+        <span class="mono" style="color:var(--accent);">cos:${escapeHtml(selected.ticket)}&gt;</span>
+        <input id="termReplyInput" type="text" placeholder="${
+          selected.tool === 'claude'
+            ? 'Reply via claude --resume… (Enter)'
+            : 'Type reply to copy + open Antigravity chat or spawn follow-up… (Enter)'
+        }" data-reply-id="${escapeHtml(selected.id)}" />
+        ${
+          selected.tool === 'claude'
+            ? `<button class="btn btn-primary btn-xs" id="termReplySend" data-reply-id="${escapeHtml(selected.id)}">Send</button>`
+            : `<button class="btn btn-primary btn-xs" id="termReplySend" data-reply-id="${escapeHtml(selected.id)}">Copy &amp; Open</button>
+               <button class="btn btn-xs" id="termSpawnFollowup" data-reply-id="${escapeHtml(selected.id)}">Spawn Follow-up</button>
+               ${selected.deepLink ? `<a class="btn btn-xs" href="${safeHref(selected.deepLink)}">Chat ↗</a>` : ''}`
+        }
+      </div>`
+    : `
+      <div class="terminal-log" style="display:flex;align-items:center;justify-content:center;color:var(--green);">
+        ✓ No blocked sessions in ${escapeHtml(snap.project)}. Press / to filter or switch projects above.
+      </div>`;
+
+  return `
+  <div class="vc-shell">
+    <header class="vc-top">
+      <span class="vc-brand">cos://</span>
+      <select class="project-select" id="projectSelect" aria-label="Active project">${projectOptions}</select>
+      <span class="mono dim" style="font-size:11px;">${escapeHtml(snap.branch)}</span>
+      <input id="vcSearch" class="vc-search" type="text" value="${escapeHtml(ui.cmdFilter)}" placeholder="Filter Needs Me &amp; PRs… (press /)" />
+      <div class="vc-pills">
+        <span class="badge badge-neutral mono">${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})</span>
+        <span class="badge ${snap.telemetry.reworkPct > 20 ? 'badge-amber' : 'badge-green'} mono">${snap.telemetry.reworkPct}% rework</span>
+        <span class="mono">${escapeHtml(snap.telemetry.spend24h)}</span>
+      </div>
+    </header>
+
+    <div class="vc-body">
+      <aside class="vc-rail">
+        <div>
+          <div class="section-title" style="margin-bottom:6px;">Next 3 Moves</div>
+          ${movesHtml}
+        </div>
+        <div>
+          <div class="section-title" style="margin-bottom:6px;">Project Altitude</div>
+          ${phasesHtml}
+          <div class="dim" style="font-size:10.5px;">Source: ${escapeHtml(snap.progress.sourceOfTruth)}</div>
+        </div>
+        <div>
+          <div class="section-title" style="margin-bottom:6px;">Thrash &amp; Burn</div>
+          <div class="mono" style="font-size:12px;margin-bottom:6px;">${escapeHtml(snap.telemetry.spend24h)} · ${escapeHtml(snap.telemetry.costPerPr)}/PR · ${snap.telemetry.efficiencyPct}% eff</div>
+          ${thrashHtml}
+        </div>
+        <div>
+          <div class="section-title" style="margin-bottom:6px;color:var(--green);">Shipped 24h (${snap.prsMerged.length})</div>
+          ${shippedHtml}
+        </div>
+      </aside>
+
+      <main class="vc-center">
+        ${alertsHtml}
+        <div>
+          <div class="section-head">
+            <div class="section-title">Needs Me (${filteredNm.length})</div>
+            <span class="dim">j/k navigate · r reply · / filter</span>
+          </div>
+          <table class="vc-table">
+            <thead><tr><th>Type</th><th>Tool</th><th>Ticket</th><th>Question / Escalation</th><th>Age</th><th>Action</th></tr></thead>
+            <tbody>${needsMeRows}</tbody>
+          </table>
+          ${auditTrayHtml}
+        </div>
+
+        <div class="vc-split">
+          <div>
+            <div class="section-title" style="margin-bottom:6px;">Open PRs (24h)</div>
+            <table class="vc-table">
+              <thead><tr><th>PR</th><th>Summary</th><th>CI</th><th></th></tr></thead>
+              <tbody>${openPrRows}</tbody>
+            </table>
+          </div>
+          <div>
+            <div class="section-title" style="margin-bottom:6px;">Active Agents</div>
+            <table class="vc-table">
+              <thead><tr><th>Agent</th><th>Task</th><th>Progress</th></tr></thead>
+              <tbody>${agentRows}</tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <footer class="vc-bottom-term">${terminalHtml}</footer>
+  </div>`;
+}

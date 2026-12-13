@@ -1,0 +1,121 @@
+import { describe, it, expect } from 'vitest';
+import { renderCockpitHtml, escapeHtml } from '../../web/render.js';
+import type { ProjectSnapshot } from '../../src/types.js';
+
+describe('Variant C web UI renderer', () => {
+  it('escapes untrusted HTML in PR titles and session questions to prevent XSS', () => {
+    expect(escapeHtml('<img src=x onerror=alert(1)>')).not.toContain('<img');
+  });
+
+  it('renders all Variant C sections from a ProjectSnapshot', () => {
+    const snap: ProjectSnapshot = {
+      project: 'chief-of-staff',
+      repoPath: '/tmp/chief-of-staff',
+      branch: 'build/cos-v1',
+      generatedAt: '2026-12-12T22:00:00Z',
+      ghAvailable: true,
+      needsMe: [
+        {
+          id: 'nm-1',
+          kind: 'Decision',
+          tool: 'claude',
+          sessionId: 'sess_1',
+          sessionName: 'claude-sess_1',
+          ticket: 'T-1',
+          title: 'Use <script>alert(1)</script> mutex?',
+          age: '5m ago',
+          updatedAt: '2026-12-12T21:55:00Z',
+          quickReplies: ['Yes, use mutex'],
+          logTail: ['[claude] Waiting on decision'],
+        },
+      ],
+      autoResolved: [
+        {
+          id: 'ar-1',
+          kind: 'Decision',
+          tool: 'agy',
+          sessionId: 'conv-1',
+          sessionName: 'agy-conv-1',
+          ticket: 'T-0',
+          title: 'Old question',
+          reason: 'PR #10 merged 2h ago',
+          age: '2h ago',
+          updatedAt: '2026-12-12T20:00:00Z',
+        },
+      ],
+      prsOpen: [
+        {
+          id: 'pr-12',
+          num: 12,
+          title: 'feat: cockpit',
+          branch: 'build/cos-v1',
+          diff: '+120/-10',
+          ci: 'pass',
+          ciText: 'CI pass',
+          summary: 'Adds Variant C UI',
+          age: '10m ago',
+          url: 'https://github.com/example/repo/pull/12',
+        },
+      ],
+      prsMerged: [
+        { id: 'pr-11', num: 11, title: 'feat: server', mergedAt: '1h ago', summary: 'HTTP/SSE' },
+      ],
+      agents: [
+        {
+          id: 'sess_1',
+          name: 'claude-sess_1',
+          tool: 'claude',
+          ticket: 'T-1',
+          summary: 'Implementing auth',
+          file: 'src/auth.ts',
+          collision: false,
+          workType: 'Blocked',
+          progressPct: 70,
+          updatedAt: '2026-12-12T21:55:00Z',
+        },
+      ],
+      alerts: [
+        {
+          id: 'al-1',
+          kind: 'Collision',
+          severity: 'red',
+          title: 'File collision on src/auth.ts',
+          detail: '2 agents editing src/auth.ts',
+        },
+      ],
+      moves: [{ label: 'Merge PR #12: feat: cockpit', type: 'pr', id: 'pr-12' }],
+      progress: {
+        overallPct: 75,
+        ticketsDone: 6,
+        ticketsTotal: 8,
+        sourceOfTruth: 'docs/TRACKER.md',
+        phases: [{ name: 'v1 Build', done: 6, total: 8, pct: 75, current: true }],
+      },
+      telemetry: {
+        spend24h: '$1.20',
+        tokens24h: '200k',
+        claudeSpend: '$0.80',
+        agySpend: '$0.40',
+        costPerPr: '$1.20',
+        costDelta: 'clean',
+        efficiencyPct: 92,
+        reworkPct: 8,
+        thrashCallouts: [],
+      },
+    };
+
+    const html = renderCockpitHtml(snap, {
+      projects: ['/tmp/chief-of-staff'],
+      selectedItemId: 'nm-1',
+      cmdFilter: '',
+      mergeConfirmId: null,
+    });
+    expect(html).toContain('Next 3 Moves');
+    expect(html).toContain('Project Altitude');
+    expect(html).toContain('Thrash &amp; Burn');
+    expect(html).toContain('Shipped 24h (1)');
+    expect(html).toContain('Auto-resolved (1)');
+    expect(html).toContain('GitHub ↗');
+    expect(html).not.toContain('<script>alert(1)</script>');
+  });
+});
