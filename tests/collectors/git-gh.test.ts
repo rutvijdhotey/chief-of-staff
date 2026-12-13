@@ -1,0 +1,55 @@
+import { describe, it, expect } from 'vitest';
+import { collectPrs24h, mergePullRequest } from '../../src/collectors/git-gh.js';
+
+describe('git-gh collector', () => {
+  it('degrades gracefully when gh is unavailable or unauthenticated', async () => {
+    const res = await collectPrs24h('/repo', async () => {
+      throw new Error('gh not logged in');
+    });
+    expect(res.ghAvailable).toBe(false);
+    expect(res.open).toEqual([]);
+    expect(res.merged).toEqual([]);
+  });
+
+  it('rejects failing-CI merge with 409 unless force=true, and NEVER passes --admin', async () => {
+    const calls: string[][] = [];
+    const exec = async (_cmd: string, args: string[]) => {
+      calls.push(args);
+      return { stdout: '', stderr: '' };
+    };
+
+    const blocked = await mergePullRequest('/repo', 109, {
+      ciStatus: 'fail',
+      force: false,
+      execFn: exec,
+    });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.status).toBe(409);
+    expect(calls.length).toBe(0);
+
+    const forced = await mergePullRequest('/repo', 109, {
+      ciStatus: 'fail',
+      force: true,
+      execFn: exec,
+    });
+    expect(forced.ok).toBe(true);
+    expect(calls[0]).toEqual(['pr', 'merge', '109', '--squash']);
+    expect(calls[0]).not.toContain('--admin');
+  });
+
+  it('rejects invalid PR numbers before invoking gh', async () => {
+    const calls: string[][] = [];
+    const exec = async (_cmd: string, args: string[]) => {
+      calls.push(args);
+      return { stdout: '', stderr: '' };
+    };
+    const res = await mergePullRequest('/repo', -1, {
+      ciStatus: 'pass',
+      force: false,
+      execFn: exec,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.status).toBe(400);
+    expect(calls.length).toBe(0);
+  });
+});
