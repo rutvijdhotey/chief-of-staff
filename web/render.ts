@@ -84,20 +84,83 @@ export function renderCockpitHtml(
         .join('')
     : '<div class="badge badge-green">All clear</div>';
 
+  const planStateBadge = (state?: string): string => {
+    if (!state) return '';
+    const safe = escapeHtml(state);
+    if (state === 'done') return `<span class="badge badge-green mono plan-state">${safe}</span>`;
+    if (/[1-9]\d*\s+blocked/.test(state)) return `<span class="badge badge-amber mono plan-state">${safe}</span>`;
+    if (state.startsWith('next:') || state.includes('in progress')) {
+      return `<span class="badge badge-neutral mono plan-state" style="color:var(--accent);">${safe}</span>`;
+    }
+    return `<span class="badge badge-neutral mono plan-state">${safe}</span>`;
+  };
+
+  const ticketGlyph = (state: string | null): { glyph: string; cls: string } => {
+    switch (state) {
+      case 'done':
+        return { glyph: '✓', cls: 't-done' };
+      case 'in progress':
+      case 'in review':
+        return { glyph: '◐', cls: 't-active' };
+      case 'blocked':
+        return { glyph: '✗', cls: 't-blocked' };
+      default:
+        return { glyph: '○', cls: 't-todo' };
+    }
+  };
+
   const phasesHtml = snap.progress.phases.length
     ? snap.progress.phases
-        .map(
-          (ph) => `
+        .map((ph) => {
+          const barHtml = `
+            <div class="progress-track">
+              <div class="progress-fill ${ph.pct === 100 ? 'green' : /[1-9]\d*\s+blocked/.test(ph.state ?? '') ? 'amber' : ''}" style="width:${ph.pct}%"></div>
+            </div>`;
+          if (ph.tickets && ph.tickets.length > 0) {
+            const planKey = escapeHtml(ph.folder ?? ph.name);
+            const rows = ph.tickets
+              .map((t) => {
+                const { glyph, cls } = ticketGlyph(t.state);
+                const num = String(t.num).padStart(2, '0');
+                const readyPill = t.ready
+                  ? '<span class="ticket-ready mono">ready</span>'
+                  : '';
+                const refHtml = t.ref
+                  ? `<span class="dim mono" style="font-size:10px;"> (${escapeHtml(t.ref)})</span>`
+                  : '';
+                return `
+                  <div class="ticket-row">
+                    <span class="ticket-glyph ${cls} mono">${glyph}</span>
+                    <span class="mono dim" style="font-size:10.5px;">${num}</span>
+                    <span class="ticket-title">${escapeHtml(t.title)}${refHtml}</span>
+                    ${readyPill}
+                  </div>`;
+              })
+              .join('');
+            return `
+              <details class="plan-details" data-plan-key="${planKey}">
+                <summary class="plan-summary">
+                  <div class="plan-head">
+                    <span class="plan-name ${ph.current ? '' : 'muted'}">${escapeHtml(ph.name)}</span>
+                    <span class="plan-meta">
+                      ${planStateBadge(ph.state)}
+                      <span class="mono dim">${ph.done}/${ph.total}</span>
+                    </span>
+                  </div>
+                  ${barHtml}
+                </summary>
+                <div class="plan-tickets">${rows}</div>
+              </details>`;
+          }
+          return `
           <div style="margin-bottom:8px;">
             <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">
               <span class="${ph.current ? '' : 'muted'}">${escapeHtml(ph.name)}</span>
               <span class="mono dim">${ph.pct}%</span>
             </div>
-            <div class="progress-track">
-              <div class="progress-fill ${ph.pct === 100 ? 'green' : ''}" style="width:${ph.pct}%"></div>
-            </div>
-          </div>`,
-        )
+            ${barHtml}
+          </div>`;
+        })
         .join('')
     : '<div class="dim" style="font-size:11.5px;">No tracked phases yet</div>';
 

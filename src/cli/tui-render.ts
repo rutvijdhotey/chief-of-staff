@@ -244,6 +244,26 @@ function renderPulseLines(snap: ProjectSnapshot, width: number, p: Palette): str
   lines.push(
     ` ${bar} ${p.bold(`${snap.progress.overallPct}%`)} (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})`,
   );
+  if (snap.progress.phases.length > 0 && snap.progress.phases.some((ph) => ph.state || ph.tickets)) {
+    for (const ph of snap.progress.phases.slice(0, 4)) {
+      const safeName = sanitizeTerminalText(ph.name);
+      const hasBlocked = /[1-9]\d*\s+blocked/.test(ph.state ?? '');
+      const glyph =
+        ph.pct === 100
+          ? p.green('✓')
+          : hasBlocked
+            ? p.red('✗')
+            : ph.current
+              ? p.amber('◐')
+              : p.dim('○');
+      const count = p.dim(`${ph.done}/${ph.total}`);
+      const stateTag =
+        ph.state && ph.state !== 'done'
+          ? ` ${hasBlocked ? p.amber(sanitizeTerminalText(ph.state)) : p.cyan(sanitizeTerminalText(ph.state))}`
+          : '';
+      lines.push(` ${glyph} ${safeName} ${count}${stateTag}`);
+    }
+  }
   lines.push(p.dim(` src: ${sanitizeTerminalText(snap.progress.sourceOfTruth)}`));
   if (snap.progress.paceEta) {
     lines.push(p.dim(` eta: ${sanitizeTerminalText(snap.progress.paceEta)}`));
@@ -291,7 +311,7 @@ function renderMainLines(
   // Alerts (only when present)
   if (snap.alerts.length > 0) {
     lines.push(sectionHeader(`ALERTS (${snap.alerts.length})`, width, p));
-    for (const a of snap.alerts.slice(0, 3)) {
+    for (const a of snap.alerts.slice(0, 4)) {
       const safeKind = sanitizeTerminalText(a.kind).toUpperCase();
       const badge = a.severity === 'red' ? p.red(`[${safeKind}]`) : p.amber(`[${safeKind}]`);
       lines.push(

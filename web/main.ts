@@ -48,6 +48,11 @@ function render(): void {
   const replyWasFocused = document.activeElement === prevReply;
   const savedReplyPos = prevReply?.selectionStart ?? savedReplyValue.length;
   const auditWasOpen = Boolean(document.querySelector<HTMLDetailsElement>('details.audit-tray')?.open);
+  const openPlans = new Set(
+    Array.from(document.querySelectorAll<HTMLDetailsElement>('details.plan-details[open]'))
+      .map((el) => el.dataset.planKey)
+      .filter((k): k is string => Boolean(k)),
+  );
 
   if (!snapshot.needsMe.some((x) => x.id === ui.selectedItemId)) {
     ui.selectedItemId = snapshot.needsMe[0]?.id ?? null;
@@ -57,6 +62,11 @@ function render(): void {
   if (auditWasOpen) {
     const tray = document.querySelector<HTMLDetailsElement>('details.audit-tray');
     if (tray) tray.open = true;
+  }
+  for (const el of document.querySelectorAll<HTMLDetailsElement>('details.plan-details')) {
+    if (el.dataset.planKey && openPlans.has(el.dataset.planKey)) {
+      el.open = true;
+    }
   }
   const nextReply = document.getElementById('termReplyInput') as HTMLInputElement | null;
   if (nextReply && savedReplyValue) {

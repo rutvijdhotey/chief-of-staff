@@ -132,6 +132,85 @@ describe('Variant C web UI renderer', () => {
     expect(emptyHtml).toContain('vc-shell term-empty');
   });
 
+  it('renders expandable plan ticket rows, state badges, and Drift/Blocked alerts with HTML escaping', () => {
+    const snap: ProjectSnapshot = {
+      project: 'chief-of-staff',
+      repoPath: '/tmp/chief-of-staff',
+      branch: 'feat/docs-progress',
+      generatedAt: new Date().toISOString(),
+      ghAvailable: true,
+      needsMe: [],
+      autoResolved: [],
+      prsOpen: [],
+      prsMerged: [],
+      agents: [],
+      alerts: [
+        {
+          id: 'drift-1',
+          kind: 'Drift',
+          severity: 'amber',
+          title: 'Auth #01 status drift',
+          detail: 'README says In progress, ticket file says Done',
+        },
+        {
+          id: 'blocked-1',
+          kind: 'Blocked',
+          severity: 'amber',
+          title: 'Auth #02 blocked',
+          detail: 'OAuth (waiting on secret)',
+        },
+      ],
+      moves: [],
+      progress: {
+        overallPct: 50,
+        ticketsDone: 1,
+        ticketsTotal: 2,
+        sourceOfTruth: 'docs/plans/*-tickets',
+        phases: [
+          {
+            name: 'Auth <script>xss</script>',
+            folder: 'auth-tickets',
+            done: 1,
+            total: 2,
+            pct: 50,
+            current: true,
+            state: 'next: 02',
+            tickets: [
+              { num: 1, title: 'Login', state: 'done', ref: 'abc123', ready: false },
+              { num: 2, title: 'OAuth <b>flow</b>', state: 'to do', ready: true },
+            ],
+          },
+        ],
+      },
+      telemetry: {
+        spend24h: '$0.00',
+        tokens24h: '0',
+        claudeSpend: '$0.00',
+        agySpend: '$0.00',
+        costPerPr: '—',
+        costDelta: 'clean',
+        efficiencyPct: 100,
+        reworkPct: 0,
+        thrashCallouts: [],
+      },
+    };
+
+    const html = renderCockpitHtml(snap, {
+      projects: ['/tmp/chief-of-staff'],
+      selectedItemId: null,
+      cmdFilter: '',
+      mergeConfirmId: null,
+    });
+    expect(html).toContain('plan-details');
+    expect(html).toContain('data-plan-key="auth-tickets"');
+    expect(html).toContain('next: 02');
+    expect(html).toContain('ready');
+    expect(html).toContain('[DRIFT]');
+    expect(html).toContain('[BLOCKED]');
+    expect(html).not.toContain('<script>xss</script>');
+    expect(html).not.toContain('<b>flow</b>');
+  });
+
   it('syncs ?repo= query param while preserving other params and hash', () => {
     const next = buildProjectUrl(
       'http://127.0.0.1:4848/?foo=bar&repo=%2Ftmp%2Fold#agents',

@@ -103,11 +103,22 @@ export interface EfficiencyTelemetry {
 
 export interface AlertItem {
   id: string;
-  kind: 'Collision' | 'Stale';
+  kind: 'Collision' | 'Stale' | 'Drift' | 'Blocked';
   severity: 'red' | 'amber';
   title: string;
   detail: string;
   targetId?: string;
+}
+
+export type TicketStatus = 'to do' | 'in progress' | 'in review' | 'blocked' | 'done';
+
+export interface TicketItem {
+  num: number;
+  title: string;
+  state: TicketStatus | null;
+  ref?: string;
+  blockers?: string;
+  ready: boolean;
 }
 
 export interface PhaseProgress {
@@ -116,6 +127,9 @@ export interface PhaseProgress {
   done: number;
   total: number;
   current?: boolean;
+  folder?: string;
+  state?: string;
+  tickets?: TicketItem[];
 }
 
 export interface ProjectProgress {
@@ -125,6 +139,7 @@ export interface ProjectProgress {
   sourceOfTruth: string;
   paceEta?: string;
   phases: PhaseProgress[];
+  alerts?: AlertItem[];
 }
 
 export interface ExecutiveMove {
