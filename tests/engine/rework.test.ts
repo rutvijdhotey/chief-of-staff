@@ -118,6 +118,10 @@ describe('rework & collision engine', () => {
     expect(agents.find((a) => a.id === 'old-active')?.collision).toBe(true);
     expect(agents.find((a) => a.id === 'new-active')?.collision).toBe(true);
     expect(agents.find((a) => a.id === 'hist-inactive')?.collision).toBe(false);
+    expect(agents.find((a) => a.id === 'old-active')?.active).toBe(true);
+    expect(agents.find((a) => a.id === 'hist-inactive')?.active).toBe(false);
+    // Active agents are sorted ahead of inactive ones
+    expect(agents[2].id).toBe('hist-inactive');
   });
 
   it('flags thrash callout and lowers efficiencyPct when a session has >=3 failed tool runs', () => {

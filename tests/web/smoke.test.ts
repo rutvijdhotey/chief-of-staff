@@ -71,6 +71,7 @@ describe('Variant C web UI renderer', () => {
           file: 'src/auth.ts',
           collision: false,
           workType: 'Blocked',
+          active: true,
           progressPct: 70,
           updatedAt: '2026-12-12T21:55:00Z',
         },
@@ -220,5 +221,77 @@ describe('Variant C web UI renderer', () => {
 
     const cleared = buildProjectUrl('http://127.0.0.1:4848/?repo=%2Ftmp%2Fold');
     expect(cleared).toBe('/');
+  });
+
+  it('shows active agent count in header and renders inactive agents dimmed as Done', () => {
+    const snap: ProjectSnapshot = {
+      project: 'chief-of-staff',
+      repoPath: '/tmp/chief-of-staff',
+      branch: 'main',
+      generatedAt: new Date().toISOString(),
+      ghAvailable: true,
+      needsMe: [],
+      autoResolved: [],
+      prsOpen: [],
+      prsMerged: [],
+      agents: [
+        {
+          id: 'live-1',
+          name: 'agy-live',
+          tool: 'agy',
+          ticket: 'T-01',
+          summary: 'Active work',
+          file: 'src/a.ts',
+          collision: false,
+          active: true,
+          workType: 'Coding',
+          progressPct: 50,
+          updatedAt: '2026-12-13T18:00:00Z',
+        },
+        {
+          id: 'done-1',
+          name: 'agy-done',
+          tool: 'agy',
+          ticket: 'T-00',
+          summary: 'Old work',
+          file: 'src/b.ts',
+          collision: false,
+          active: false,
+          workType: 'Coding',
+          progressPct: 100,
+          updatedAt: '2026-12-13T14:00:00Z',
+        },
+      ],
+      alerts: [],
+      moves: [],
+      progress: {
+        overallPct: 100,
+        ticketsDone: 1,
+        ticketsTotal: 1,
+        sourceOfTruth: 'docs/TRACKER.md',
+        phases: [],
+      },
+      telemetry: {
+        spend24h: '$0.00',
+        tokens24h: '0',
+        claudeSpend: '$0.00',
+        agySpend: '$0.00',
+        costPerPr: '—',
+        costDelta: 'clean',
+        efficiencyPct: 100,
+        reworkPct: 0,
+        thrashCallouts: [],
+      },
+    };
+    const html = renderCockpitHtml(snap, {
+      projects: ['/tmp/chief-of-staff'],
+      selectedItemId: null,
+      cmdFilter: '',
+      mergeConfirmId: null,
+    });
+    expect(html).toContain('Active Agents (1)');
+    expect(html).toContain('Coding · 50%');
+    expect(html).toContain('Done');
+    expect(html).not.toContain('Coding · 100%');
   });
 });

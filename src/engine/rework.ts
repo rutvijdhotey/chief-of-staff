@@ -194,7 +194,10 @@ export function buildAgentTasks(
   collidingFiles: Set<string>,
   collidingSessionIds?: Set<string>,
 ): AgentTask[] {
-  return sessions.slice(0, 12).map((s) => {
+  const ordered = [...sessions].sort(
+    (a, b) => Number(b.active) - Number(a.active) || b.updatedAt.localeCompare(a.updatedAt),
+  );
+  return ordered.slice(0, 12).map((s) => {
     const activeFile = s.editedFiles[s.editedFiles.length - 1] ?? '—';
     const collision = collidingSessionIds
       ? collidingSessionIds.has(s.id)
@@ -207,6 +210,7 @@ export function buildAgentTasks(
       summary: s.summary ?? s.name,
       file: activeFile,
       collision,
+      active: s.active,
       workType: s.workType ?? (s.pendingQuestion ? 'Blocked' : s.active ? 'Coding' : 'Reviewing'),
       progressPct: s.progressPct ?? (s.pendingQuestion ? 70 : s.active ? 50 : 100),
       updatedAt: s.updatedAt,

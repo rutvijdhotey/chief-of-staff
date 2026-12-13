@@ -263,19 +263,24 @@ export function renderCockpitHtml(
         .join('')
     : `<tr><td colspan="4" class="dim">${snap.ghAvailable ? 'No open PRs' : 'gh CLI unavailable (degraded mode)'}</td></tr>`;
 
+  const activeAgentCount = snap.agents.filter((ag) => ag.active).length;
   const agentRows = snap.agents.length
     ? snap.agents
         .map(
           (ag) => `
-          <tr>
+          <tr${ag.active ? '' : ' style="opacity:0.55;"'}>
             <td>${toolBadge(ag.tool)}<div class="mono dim" style="font-size:10.5px;margin-top:2px;">${escapeHtml(ag.name)}</div></td>
             <td>
               <span class="mono">${escapeHtml(ag.ticket)}</span> ${escapeHtml(ag.summary)}
               <div class="dim mono" style="font-size:10.5px;">${escapeHtml(ag.file)} ${ag.collision ? '<span style="color:var(--red);">⚠</span>' : ''}</div>
             </td>
             <td style="width:110px;">
-              <div class="progress-track"><div class="progress-fill ${ag.workType === 'Blocked' ? 'amber' : 'green'}" style="width:${ag.progressPct}%"></div></div>
-              <div class="mono dim" style="font-size:10.5px;margin-top:2px;">${escapeHtml(ag.workType)} · ${ag.progressPct}%</div>
+              ${
+                ag.active
+                  ? `<div class="progress-track"><div class="progress-fill ${ag.workType === 'Blocked' ? 'amber' : 'green'}" style="width:${ag.progressPct}%"></div></div>
+              <div class="mono dim" style="font-size:10.5px;margin-top:2px;">${escapeHtml(ag.workType)} · ${ag.progressPct}%</div>`
+                  : `<div class="mono dim" style="font-size:10.5px;">Done</div>`
+              }
             </td>
           </tr>`,
         )
@@ -382,7 +387,7 @@ export function renderCockpitHtml(
             </table>
           </div>
           <div>
-            <div class="section-title" style="margin-bottom:6px;">Active Agents</div>
+            <div class="section-title" style="margin-bottom:6px;">Active Agents (${activeAgentCount})</div>
             <table class="vc-table">
               <thead><tr><th>Agent</th><th>Task</th><th>Progress</th></tr></thead>
               <tbody>${agentRows}</tbody>

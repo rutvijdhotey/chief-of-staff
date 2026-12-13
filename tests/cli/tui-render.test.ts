@@ -65,6 +65,7 @@ function makeSnapshot(overrides: Partial<ProjectSnapshot> = {}): ProjectSnapshot
         file: 'src/cli/tui-render.ts',
         collision: false,
         workType: 'Coding',
+        active: true,
         progressPct: 60,
         updatedAt: '2026-12-13T18:19:00.000Z',
       },
@@ -320,5 +321,50 @@ describe('tui-render', () => {
     expect(out).toContain('next: 01');
     expect(out).toContain('[DRIFT]');
     expect(out).toContain('[BLOCKED]');
+  });
+
+  it('counts only active agents in ACTIVE AGENTS header and renders inactive agents dimmed as Done', () => {
+    const snap = makeSnapshot({
+      agents: [
+        {
+          id: 'ag-live',
+          name: 'agy-live',
+          tool: 'agy',
+          ticket: 'T-01',
+          summary: 'Working on fix',
+          file: 'src/engine/rework.ts',
+          collision: false,
+          active: true,
+          workType: 'Coding',
+          progressPct: 50,
+          updatedAt: '2026-12-13T18:19:00.000Z',
+        },
+        {
+          id: 'ag-done',
+          name: 'agy-done',
+          tool: 'agy',
+          ticket: 'T-00',
+          summary: 'Finished earlier task',
+          file: 'docs/TRACKER.md',
+          collision: false,
+          active: false,
+          workType: 'Coding',
+          progressPct: 100,
+          updatedAt: '2026-12-13T16:00:00.000Z',
+        },
+      ],
+    });
+    const plain = renderCockpit(snap, { width: 140, height: 34, noColor: true });
+    expect(plain).toContain('ACTIVE AGENTS (1)');
+    expect(plain).toContain('agy-live Coding 50%');
+    expect(plain).toContain('agy-done Done');
+    expect(plain).not.toContain('agy-done Coding');
+
+    // In color mode, inactive agent line should be dimmed (ANSI \x1b[2m) and not amber (\x1b[33m)
+    const colored = renderCockpit(snap, { width: 140, height: 34, noColor: false });
+    const doneLine = colored.split('\n').find((l) => l.includes('agy-done'));
+    expect(doneLine).toBeDefined();
+    expect(doneLine).toContain('\x1b[2m');
+    expect(doneLine).not.toContain('\x1b[33m');
   });
 });

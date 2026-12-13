@@ -75,6 +75,7 @@ export interface AgentTask {
   summary: string;
   file: string;
   collision: boolean;
+  active: boolean;
   workType: WorkType;
   progressPct: number;
   updatedAt: string;
