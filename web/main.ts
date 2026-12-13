@@ -1,5 +1,6 @@
 import type { ProjectSnapshot } from '../src/types.js';
 import { renderCockpitHtml, type CockpitUiState } from './render.js';
+import { buildProjectUrl } from './url.js';
 
 const tokenMeta = document.querySelector('meta[name="cos-token"]');
 const token = tokenMeta?.getAttribute('content') ?? '';
@@ -126,6 +127,7 @@ function bindEvents(): void {
   sel?.addEventListener('change', () => {
     ui.selectedItemId = null;
     ui.mergeConfirmId = null;
+    syncRepoUrl(sel.value);
     connectProject(sel.value);
   });
 
@@ -234,6 +236,15 @@ function bindEvents(): void {
   }
 }
 
+function syncRepoUrl(repoPath?: string): void {
+  if (!repoPath) return;
+  const nextUrl = buildProjectUrl(window.location.href, repoPath);
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (nextUrl !== currentUrl) {
+    window.history.replaceState(null, '', nextUrl);
+  }
+}
+
 function connectProject(repoPath?: string): void {
   if (eventSource) {
     eventSource.close();
@@ -282,6 +293,7 @@ async function boot(): Promise<void> {
   const requestedRepo = new URLSearchParams(window.location.search).get('repo');
   const initialRepo =
     requestedRepo && ui.projects.includes(requestedRepo) ? requestedRepo : ui.projects[0];
+  syncRepoUrl(initialRepo);
   const snapRes = await fetch(
     initialRepo ? `/api/snapshot?repo=${encodeURIComponent(initialRepo)}` : '/api/snapshot',
     { headers: authHeaders },

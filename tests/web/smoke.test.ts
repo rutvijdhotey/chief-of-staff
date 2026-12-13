@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderCockpitHtml, escapeHtml } from '../../web/render.js';
+import { buildProjectUrl } from '../../web/url.js';
 import type { ProjectSnapshot } from '../../src/types.js';
 
 describe('Variant C web UI renderer', () => {
@@ -117,5 +118,16 @@ describe('Variant C web UI renderer', () => {
     expect(html).toContain('Auto-resolved (1)');
     expect(html).toContain('GitHub ↗');
     expect(html).not.toContain('<script>alert(1)</script>');
+  });
+
+  it('syncs ?repo= query param while preserving other params and hash', () => {
+    const next = buildProjectUrl(
+      'http://127.0.0.1:4848/?foo=bar&repo=%2Ftmp%2Fold#agents',
+      '/Users/alice/Harness',
+    );
+    expect(next).toBe('/?foo=bar&repo=%2FUsers%2Falice%2FHarness#agents');
+
+    const cleared = buildProjectUrl('http://127.0.0.1:4848/?repo=%2Ftmp%2Fold');
+    expect(cleared).toBe('/');
   });
 });
