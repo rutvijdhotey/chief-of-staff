@@ -113,7 +113,7 @@ describe('Variant C web UI renderer', () => {
       mergeConfirmId: null,
     });
     expect(html).toContain('Next 3 Moves');
-    expect(html).toContain('Project Altitude');
+    expect(html).toContain('Progress');
     expect(html).toContain('Thrash &amp; Burn');
     expect(html).toContain('Shipped 24h (1)');
     expect(html).toContain('Auto-resolved (1)');
@@ -293,5 +293,63 @@ describe('Variant C web UI renderer', () => {
     expect(html).toContain('Coding · 50%');
     expect(html).toContain('Done');
     expect(html).not.toContain('Coding · 100%');
+  });
+
+  it('renders sessionSummary on Needs Me rows with HTML escaping', () => {
+    const snap: ProjectSnapshot = {
+      project: 'notebound',
+      repoPath: '/tmp/notebound',
+      branch: 'v2',
+      generatedAt: new Date().toISOString(),
+      ghAvailable: true,
+      needsMe: [
+        {
+          id: 'nm-1',
+          kind: 'Permission',
+          tool: 'claude',
+          sessionId: 'c2fda56f',
+          sessionName: 'claude-c2fda56f',
+          sessionSummary: 'Wire <Siri> capture',
+          ticket: 'SIRI-01',
+          title: 'Bash',
+          age: '2m',
+          updatedAt: '2026-12-13T14:00:00Z',
+          quickReplies: ['Approve'],
+          logTail: [],
+        },
+      ],
+      autoResolved: [],
+      prsOpen: [],
+      prsMerged: [],
+      agents: [],
+      alerts: [],
+      moves: [],
+      progress: {
+        overallPct: 88,
+        ticketsDone: 71,
+        ticketsTotal: 81,
+        sourceOfTruth: 'docs/plans/*-tickets',
+        phases: [],
+      },
+      telemetry: {
+        spend24h: '$0.00',
+        tokens24h: '0',
+        claudeSpend: '$0.00',
+        agySpend: '$0.00',
+        costPerPr: '—',
+        costDelta: 'clean',
+        efficiencyPct: 100,
+        reworkPct: 0,
+        thrashCallouts: [],
+      },
+    };
+    const html = renderCockpitHtml(snap, {
+      projects: ['/tmp/notebound'],
+      selectedItemId: null,
+      cmdFilter: '',
+      mergeConfirmId: null,
+    });
+    expect(html).toContain('Wire &lt;Siri&gt; capture');
+    expect(html).not.toContain('<Siri>');
   });
 });
