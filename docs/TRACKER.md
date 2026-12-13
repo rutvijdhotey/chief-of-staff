@@ -33,9 +33,7 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13. See `docs/ARCHI
 
 ## 6. Next actions
 
-- [x] Review & merge `feat/dogfood-polish` into `main` (handoff: `docs/handoffs/2026-12-13-merge-dogfood-polish-and-remote.md`).
-- [x] Configure private GitHub remote (`rutvijdhotey/chief-of-staff`) to test live 24h PR Command & `ghMilestones` end-to-end.
-- [ ] Review & merge PR for narrow-viewport Active Agents table word-wrap polish (`fix/narrow-table-wrap`).
+- [ ] Review & merge PR #1 (`fix/narrow-table-wrap` → `main`, https://github.com/rutvijdhotey/chief-of-staff/pull/1) for narrow-viewport Active Agents table word-wrap polish, then rebuild (`tsc && vite build`) on `main` (handoff: `docs/handoffs/2026-12-13-merge-narrow-table-pr.md`).
 
 ## Changelog
 
