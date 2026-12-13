@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+import { execFile, spawn } from 'node:child_process';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { CosAggregator } from '../engine/aggregator.js';
+import { startCosServer } from '../server/http.js';
+import { runCosMcpServer } from '../mcp/server.js';
+import { installClaudeConfig, installMcpConfig } from './init.js';
+
+const execFileAsync = promisify(execFile);
+const DAEMON_DIR = join(homedir(), '.cos-dash');
+const DAEMON_FILE = join(DAEMON_DIR, 'daemon.json');
+
+interface DaemonState {
+  pid: number;
+  port: number;
+  url: string;
+  token: string;
+  repoPath: string;
+}
+
+async function readDaemonState(): Promise<DaemonState | null> {
+  try {
+    const raw = await readFile(DAEMON_FILE, 'utf8');
+    return JSON.parse(raw) as DaemonState;
+  } catch {
+    return null;
+  }
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function writeDaemonState(state: DaemonState): Promise<void> {
+  await mkdir(DAEMON_DIR, { recursive: true });
+  await writeFile(DAEMON_FILE, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await chmod(DAEMON_FILE, 0o600);
+}
+
+async function printBrief(repoPath: string): Promise<void> {
+  const agg = new CosAggregator({ projects: [repoPath] });
+  const snap = await agg.getSnapshot(repoPath);
+  const lines = [
+    `cos:// ${snap.project} (${snap.branch})`,
+    `Progress : ${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal}) [${snap.progress.sourceOfTruth}]`,
+    `Queue    : ${snap.needsMe.length} Needs Me · ${snap.autoResolved.length} Auto-resolved · ${snap.prsOpen.length} Open PRs · ${snap.prsMerged.length} Shipped 24h`,
+    `Burn     : ${snap.telemetry.spend24h} (${snap.telemetry.tokens24h} tok) · ${snap.telemetry.efficiencyPct}% eff / ${snap.telemetry.reworkPct}% rework`,
+    'Next 3 Moves:',
+    ...(snap.moves.length
+      ? snap.moves.map((m, i) => `  ${i + 1}. ${m.label}`)
+      : ['  ✓ All clear']),
+  ];
+  console.log(lines.join('\n'));
+}
+
+async function startDaemon(repoPath: string, requestedPort = 4848): Promise<void> {
+  const agg = new CosAggregator({ projects: [repoPath] });
+  let srv: Awaited<ReturnType<typeof startCosServer>> | null = null;
+  let port = requestedPort;
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      srv = await startCosServer({ port, aggregator: agg });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'EADDRINUSE') {
+        port++;
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!srv) {
+    throw new Error(`Could not bind Chief of Staff server on ports ${requestedPort}..${requestedPort + 9}`);
+  }
+
+  await writeDaemonState({
+    pid: process.pid,
+    port: srv.port,
+    url: srv.url,
+    token: srv.token,
+    repoPath,
+  });
+
+  console.log(`Chief of Staff cockpit running at ${srv.url}`);
+
+  const shutdown = async () => {
+    await rm(DAEMON_FILE, { force: true });
+    await srv?.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
+}
+
+async function stopDaemon(): Promise<void> {
+  const state = await readDaemonState();
+  if (!state) {
+    console.log('Chief of Staff daemon is not running.');
+    return;
+  }
+  if (isPidAlive(state.pid)) {
+    process.kill(state.pid, 'SIGTERM');
+    console.log(`Stopped Chief of Staff daemon (pid ${state.pid}).`);
+  }
+  await rm(DAEMON_FILE, { force: true });
+}
+
+async function openCockpit(repoPath: string): Promise<void> {
+  let state = await readDaemonState();
+  if (!state || !isPidAlive(state.pid)) {
+    const child = spawn(process.execPath, [process.argv[1], 'start', '--repo', repoPath], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      state = await readDaemonState();
+      if (state && isPidAlive(state.pid)) break;
+    }
+  }
+
+  if (!state) {
+    console.error('Failed to start Chief of Staff daemon.');
+    process.exit(1);
+  }
+
+  console.log(`Opening ${state.url}`);
+  const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
+  try {
+    await execFileAsync(opener, [state.url]);
+  } catch {
+    // Headless environment: URL already printed
+  }
+}
+
+async function relayHook(eventName: string, endpointArg?: string): Promise<void> {
+  const state = await readDaemonState();
+  if (!state || !isPidAlive(state.pid)) {
+    return;
+  }
+
+  const endpoint = endpointArg ?? `${state.url}/api/hooks/event`;
+  let stdinText = '';
+  if (!process.stdin.isTTY) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) {
+      chunks.push(Buffer.from(chunk));
+    }
+    stdinText = Buffer.concat(chunks).toString('utf8').trim();
+  }
+
+  let payload: Record<string, unknown> = {};
+  try {
+    if (stdinText) payload = JSON.parse(stdinText) as Record<string, unknown>;
+  } catch {
+    // Non-JSON hook stdin
+  }
+
+  const body = {
+    event: eventName,
+    tool: 'claude',
+    sessionId: String(payload.session_id ?? payload.sessionId ?? 'live'),
+    repoPath: typeof payload.cwd === 'string' ? payload.cwd : process.cwd(),
+    message: String(payload.message ?? payload.tool_name ?? eventName),
+    command: typeof payload.command === 'string' ? payload.command : undefined,
+    timestamp: new Date().toISOString(),
+  };
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1500);
+  try {
+    await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${state.token}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch {
+    // Never block Claude Code if local daemon is unreachable
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const cmd = args[0] ?? 'brief';
+  const repoIdx = args.indexOf('--repo');
+  const repoPath = resolve(repoIdx >= 0 && args[repoIdx + 1] ? args[repoIdx + 1] : process.cwd());
+
+  switch (cmd) {
+    case 'brief':
+      await printBrief(repoPath);
+      break;
+    case 'start': {
+      const portIdx = args.indexOf('--port');
+      const port = portIdx >= 0 && args[portIdx + 1] ? Number(args[portIdx + 1]) : 4848;
+      await startDaemon(repoPath, Number.isInteger(port) && port > 0 ? port : 4848);
+      break;
+    }
+    case 'stop':
+      await stopDaemon();
+      break;
+    case 'open':
+      await openCockpit(repoPath);
+      break;
+    case 'mcp':
+      await runCosMcpServer(repoPath);
+      break;
+    case 'init': {
+      const claudeSettings = join(homedir(), '.claude', 'settings.json');
+      const claudeMcp = join(homedir(), '.claude', 'mcp.json');
+      await installClaudeConfig(claudeSettings, 'http://127.0.0.1:4848/api/hooks/event');
+      await installMcpConfig(claudeMcp);
+      console.log(`Installed Chief of Staff hooks in ${claudeSettings} and MCP server in ${claudeMcp}`);
+      break;
+    }
+    case 'hook': {
+      const eventName = args[1] ?? 'Notification';
+      const epIdx = args.indexOf('--endpoint');
+      const endpoint = epIdx >= 0 ? args[epIdx + 1] : undefined;
+      await relayHook(eventName, endpoint);
+      break;
+    }
+    default:
+      console.log('Usage: cos [brief|open|start|stop|init|mcp]');
+      break;
+  }
+}
+
+void main().catch((err) => {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});

@@ -1,0 +1,56 @@
+import { describe, it, expect } from 'vitest';
+import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { installClaudeConfig, installMcpConfig } from '../../src/cli/init.js';
+
+describe('cos init installer', () => {
+  it('merges PermissionRequest, Notification, Stop hooks idempotently without clobbering existing hooks', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-init-'));
+    const settingsPath = join(dir, 'settings.json');
+    await writeFile(
+      settingsPath,
+      JSON.stringify(
+        {
+          hooks: {
+            PreToolUse: [
+              { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo existing' }] },
+            ],
+          },
+          theme: 'dark',
+        },
+        null,
+        2,
+      ),
+    );
+
+    await installClaudeConfig(settingsPath, 'http://127.0.0.1:4848/api/hooks/event');
+    await installClaudeConfig(settingsPath, 'http://127.0.0.1:4848/api/hooks/event'); // run twice
+
+    const updated = JSON.parse(await readFile(settingsPath, 'utf8'));
+    expect(updated.theme).toBe('dark');
+    expect(updated.hooks.PreToolUse).toHaveLength(1);
+    expect(updated.hooks.PermissionRequest).toHaveLength(1);
+    expect(updated.hooks.Notification).toHaveLength(1);
+    expect(updated.hooks.Stop).toHaveLength(1);
+  });
+
+  it('merges MCP server entry idempotently without overwriting existing servers', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-mcp-init-'));
+    const mcpPath = join(dir, 'mcp.json');
+    await writeFile(
+      mcpPath,
+      JSON.stringify({ mcpServers: { existing: { command: 'node', args: ['a.js'] } } }, null, 2),
+    );
+
+    await installMcpConfig(mcpPath, '/usr/local/bin/cos');
+    await installMcpConfig(mcpPath, '/usr/local/bin/cos');
+
+    const updated = JSON.parse(await readFile(mcpPath, 'utf8'));
+    expect(updated.mcpServers.existing).toEqual({ command: 'node', args: ['a.js'] });
+    expect(updated.mcpServers['chief-of-staff']).toEqual({
+      command: '/usr/local/bin/cos',
+      args: ['mcp'],
+    });
+  });
+});
