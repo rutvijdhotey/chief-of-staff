@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { collectPrs24h, fetchPrCiStatus, mergePullRequest } from '../../src/collectors/git-gh.js';
+import {
+  collectGhMilestones,
+  collectPrs24h,
+  fetchPrCiStatus,
+  mergePullRequest,
+} from '../../src/collectors/git-gh.js';
 
 describe('git-gh collector', () => {
   it('degrades gracefully when gh is unavailable or unauthenticated', async () => {
@@ -58,5 +63,24 @@ describe('git-gh collector', () => {
       throw new Error('network down');
     });
     expect(ci).toBeNull();
+  });
+
+  it('collects GitHub milestones and falls back to [] when gh fails', async () => {
+    const ok = await collectGhMilestones('/repo', async () => ({
+      stdout: JSON.stringify([
+        { title: 'v1.0', open_issues: 2, closed_issues: 8 },
+        { title: 'v2.0', open_issues: 5, closed_issues: 0 },
+      ]),
+      stderr: '',
+    }));
+    expect(ok).toEqual([
+      { title: 'v1.0', openIssues: 2, closedIssues: 8 },
+      { title: 'v2.0', openIssues: 5, closedIssues: 0 },
+    ]);
+
+    const degraded = await collectGhMilestones('/repo', async () => {
+      throw new Error('no remote');
+    });
+    expect(degraded).toEqual([]);
   });
 });

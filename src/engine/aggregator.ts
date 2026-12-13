@@ -6,7 +6,13 @@ import chokidar from 'chokidar';
 import type { HookEvent, ProjectSnapshot, ToolKind } from '../types.js';
 import { collectClaudeSessions, encodeClaudeProjectPath } from '../collectors/claude.js';
 import { collectAntigravitySessions } from '../collectors/antigravity.js';
-import { collectGitState, collectPrs24h, fetchPrCiStatus, mergePullRequest } from '../collectors/git-gh.js';
+import {
+  collectGhMilestones,
+  collectGitState,
+  collectPrs24h,
+  fetchPrCiStatus,
+  mergePullRequest,
+} from '../collectors/git-gh.js';
 import { detectProjectProgress } from '../collectors/tracker.js';
 import {
   buildAgentTasks,
@@ -36,6 +42,7 @@ export interface CosAggregatorOptions {
   projectsFile?: string;
   cacheDir?: string;
   staleHours?: number;
+  antigravityBrainDir?: string;
 }
 
 export class CosAggregator {
@@ -43,6 +50,7 @@ export class CosAggregator {
   private readonly projectsFile?: string;
   private readonly cacheDir: string;
   private readonly staleHours: number;
+  private readonly antigravityBrainDir: string;
   private readonly dedupEngines = new Map<string, DedupEngine>();
   private hookEvents: HookEvent[] = [];
   private registryQueue: Promise<unknown> = Promise.resolve();
@@ -52,6 +60,8 @@ export class CosAggregator {
     this.projectsFile = opts.projectsFile;
     this.cacheDir = opts.cacheDir ?? join(homedir(), '.cos-dash');
     this.staleHours = opts.staleHours ?? 16;
+    this.antigravityBrainDir =
+      opts.antigravityBrainDir ?? join(homedir(), '.gemini', 'antigravity', 'brain');
   }
 
   private enqueueRegistryOp<T>(fn: () => Promise<T>): Promise<T> {
@@ -154,11 +164,12 @@ export class CosAggregator {
   async getSnapshot(repoPath?: string): Promise<ProjectSnapshot> {
     const target = resolve(repoPath ?? this.projects[0] ?? process.cwd());
 
-    const [claudeSessions, agySessions, gitState, prData] = await Promise.all([
+    const [claudeSessions, agySessions, gitState, prData, ghMilestones] = await Promise.all([
       collectClaudeSessions(target),
       collectAntigravitySessions(target),
       collectGitState(target),
       collectPrs24h(target),
+      collectGhMilestones(target),
     ]);
 
     const sessions = [...claudeSessions, ...agySessions].sort((a, b) =>
@@ -166,6 +177,7 @@ export class CosAggregator {
     );
 
     const progress = await detectProjectProgress(target, {
+      ghMilestones,
       openPrs: prData.open,
       mergedPrs: prData.merged,
       sessions,
@@ -278,7 +290,7 @@ export class CosAggregator {
     await this.getDedupEngine(repoPath).restoreAutoResolved(id);
   }
 
-  watch(repoPath: string, onChange: () => void): () => void {
+  getWatchPaths(repoPath: string): string[] {
     const target = resolve(repoPath);
     const watchPaths: string[] = [];
 
@@ -292,6 +304,16 @@ export class CosAggregator {
 
     const docsDir = join(target, 'docs');
     if (existsSync(docsDir)) watchPaths.push(docsDir);
+
+    if (existsSync(this.antigravityBrainDir)) {
+      watchPaths.push(this.antigravityBrainDir);
+    }
+
+    return watchPaths;
+  }
+
+  watch(repoPath: string, onChange: () => void): () => void {
+    const watchPaths = this.getWatchPaths(repoPath);
 
     if (watchPaths.length === 0) {
       return () => {};

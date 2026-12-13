@@ -112,4 +112,18 @@ describe('project registry persistence (D13)', () => {
     await expect(failingAgg.registerProject(repoB)).rejects.toThrow();
     expect(failingAgg.listProjects()).toEqual([repoA]);
   });
+
+  it('includes existing Antigravity brain directory in CosAggregator.getWatchPaths', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'cos-watch-'));
+    temps.push(base);
+    const repo = join(base, 'repo');
+    const brain = join(base, 'brain');
+    await mkdir(join(repo, 'docs'), { recursive: true });
+    await mkdir(brain, { recursive: true });
+
+    const agg = new CosAggregator({ projects: [repo], antigravityBrainDir: brain });
+    const paths = agg.getWatchPaths(repo);
+    expect(paths).toContain(join(repo, 'docs'));
+    expect(paths).toContain(brain);
+  });
 });

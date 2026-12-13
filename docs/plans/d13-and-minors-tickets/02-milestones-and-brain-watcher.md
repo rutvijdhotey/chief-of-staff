@@ -1,6 +1,6 @@
 # 02: Wire ghMilestones & Antigravity brain watcher
 
-**Plan:** v1 deferred minors (`docs/TRACKER.md` §6) · **D-rows:** D7 · **Status:** To do
+**Plan:** v1 deferred minors (`docs/TRACKER.md` §6) · **D-rows:** D7 · **Status:** Done
 **Blocked by:** None
 **Needs Rutvij:** No
 
@@ -10,7 +10,7 @@
 - Watch `~/.gemini/antigravity/brain` (when present, depth-capped) in `CosAggregator.watch` in `src/engine/aggregator.ts` so live Antigravity transcript updates trigger SSE snapshot broadcasts.
 
 ## Acceptance criteria
-- [ ] `collectGhMilestones` parses GitHub milestones into `GhMilestone[]` and returns `[]` on error / missing `gh`.
-- [ ] `CosAggregator.getSnapshot` passes `ghMilestones` to `detectProjectProgress`.
-- [ ] `CosAggregator.watch` includes `~/.gemini/antigravity/brain` when it exists (configurable via option for tests).
-- [ ] Tests: unit tests in `tests/collectors/git-gh.test.ts` and watcher test pass (`pnpm test`).
+- [x] `collectGhMilestones` parses GitHub milestones into `GhMilestone[]` and returns `[]` on error / missing `gh`.
+- [x] `CosAggregator.getSnapshot` passes `ghMilestones` to `detectProjectProgress`.
+- [x] `CosAggregator.watch` includes `~/.gemini/antigravity/brain` when it exists (configurable via option for tests).
+- [x] Tests: unit tests in `tests/collectors/git-gh.test.ts` and watcher test pass (`pnpm test`).

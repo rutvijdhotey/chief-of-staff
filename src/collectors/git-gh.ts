@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { CiStatus, MergedPrItem, PrItem } from '../types.js';
+import type { GhMilestone } from './tracker.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -216,6 +217,33 @@ export async function fetchPrCiStatus(
     return summarizeCi(parsed.statusCheckRollup).ci;
   } catch {
     return null;
+  }
+}
+
+export async function collectGhMilestones(
+  repoPath: string,
+  execFn: ExecFn = defaultExec,
+): Promise<GhMilestone[]> {
+  try {
+    const res = await execFn('gh', ['api', 'repos/{owner}/{repo}/milestones?state=all'], {
+      cwd: repoPath,
+    });
+    const parsed = JSON.parse(res.stdout || '[]');
+    if (!Array.isArray(parsed)) return [];
+    const milestones: GhMilestone[] = [];
+    for (const raw of parsed) {
+      if (!raw || typeof raw !== 'object') continue;
+      const m = raw as Record<string, unknown>;
+      const title = typeof m.title === 'string' ? m.title.trim() : '';
+      const openIssues = typeof m.open_issues === 'number' ? m.open_issues : 0;
+      const closedIssues = typeof m.closed_issues === 'number' ? m.closed_issues : 0;
+      if (title) {
+        milestones.push({ title, openIssues, closedIssues });
+      }
+    }
+    return milestones;
+  } catch {
+    return [];
   }
 }
 
