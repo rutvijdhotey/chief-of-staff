@@ -1,0 +1,1692 @@
+<!--
+  PROTOTYPE — THROWAWAY UI EXPLORATION (NOT PRODUCTION CODE)
+  Question: "What layout and interaction model makes a <5 min CEO Chief of Staff triage feel fastest across Claude Code and Antigravity?"
+  Three radically different variants of the Chief of Staff Dashboard, switchable via ?variant=A|B|C:
+    - Variant A (Command Stream): Action-first unified inbox + sticky right-hand interactive terminal/reply drawer.
+    - Variant B (Executive War Room): Whole-project milestone hero + 2-column briefing layout + slide-over reply drawer.
+    - Variant C (Terminal Cockpit): High-density keyboard/command-palette table + docked bottom terminal pane.
+  Run: python3 -m http.server 8765 --directory prototype  ->  http://localhost:8765/cos-dashboard-prototype.html?variant=A
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Chief of Staff — Prototype (?variant=A|B|C)</title>
+<style>
+  :root {
+    --bg: #0c0e12;
+    --surface: #13161c;
+    --surface-2: #191d26;
+    --surface-3: #202633;
+    --border: #252b38;
+    --border-strong: #343d50;
+    --text: #eef1f6;
+    --text-2: #9ba4b8;
+    --text-3: #646f85;
+    --accent: #6e9eff;
+    --accent-dim: rgba(110, 158, 255, 0.14);
+    --green: #3dd68c;
+    --green-dim: rgba(61, 214, 140, 0.13);
+    --amber: #f5b942;
+    --amber-dim: rgba(245, 185, 66, 0.14);
+    --red: #f26d6d;
+    --red-dim: rgba(242, 109, 109, 0.14);
+    --purple: #b48eff;
+    --purple-dim: rgba(180, 142, 255, 0.14);
+    --claude: #e59866;
+    --agy: #7cc4fa;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    --radius: 8px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  button {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  input, select, textarea {
+    font-family: inherit;
+    font-size: inherit;
+    color: var(--text);
+  }
+  .mono { font-family: var(--mono); }
+  .muted { color: var(--text-2); }
+  .dim { color: var(--text-3); }
+
+  /* Reusable micro-primitives */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .badge-claude { background: rgba(229,152,102,0.14); color: var(--claude); border: 1px solid rgba(229,152,102,0.28); }
+  .badge-agy { background: rgba(124,196,250,0.14); color: var(--agy); border: 1px solid rgba(124,196,250,0.28); }
+  .badge-green { background: var(--green-dim); color: var(--green); }
+  .badge-amber { background: var(--amber-dim); color: var(--amber); }
+  .badge-red { background: var(--red-dim); color: var(--red); }
+  .badge-purple { background: var(--purple-dim); color: var(--purple); }
+  .badge-neutral { background: var(--surface-3); color: var(--text-2); }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    transition: background 0.12s, border-color 0.12s;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--surface-3); border-color: #46526b; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #09101d; font-weight: 600; }
+  .btn-primary:hover { background: #8bb2ff; border-color: #8bb2ff; }
+  .btn-green { background: var(--green-dim); border-color: rgba(61,214,140,0.35); color: var(--green); }
+  .btn-green:hover { background: rgba(61,214,140,0.22); }
+  .btn-amber { background: var(--amber-dim); border-color: rgba(245,185,66,0.35); color: var(--amber); }
+  .btn-amber:hover { background: rgba(245,185,66,0.22); }
+  .btn-ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+  .btn-ghost:hover { background: var(--surface-2); color: var(--text); }
+  .btn-xs { padding: 3px 8px; font-size: 11px; }
+
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1.4;
+  }
+
+  .progress-track {
+    height: 6px;
+    background: var(--surface-3);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 0.25s ease;
+  }
+  .progress-fill.green { background: var(--green); }
+  .progress-fill.amber { background: var(--amber); }
+  .progress-fill.red { background: var(--red); }
+
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0;
+  }
+  .dot-green { background: var(--green); }
+  .dot-amber { background: var(--amber); }
+  .dot-red { background: var(--red); }
+  .dot-accent { background: var(--accent); }
+
+  .project-select {
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-weight: 600;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  /* Toast */
+  #toast {
+    position: fixed;
+    top: 14px;
+    right: 16px;
+    background: #1d2433;
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 12px;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.45);
+    opacity: 0;
+    transform: translateY(-6px);
+    pointer-events: none;
+    transition: all 0.18s ease;
+    z-index: 999;
+  }
+  #toast.show { opacity: 1; transform: translateY(0); }
+
+  /* Floating Prototype Switcher (prototype/UI.md spec) */
+  .proto-switcher {
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 950;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: #f5f7fc;
+    color: #111520;
+    border-radius: 999px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.2);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .proto-switcher button {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #e3e8f2;
+    color: #111520;
+    font-weight: 700;
+  }
+  .proto-switcher button:hover { background: #cfd8ea; }
+  .proto-switcher .proto-tag {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    background: #111520;
+    color: #f5f7fc;
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+  .proto-switcher .proto-label {
+    min-width: 175px;
+    text-align: center;
+  }
+  .proto-switcher .proto-reset {
+    width: auto;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: transparent;
+    border: 1px solid #c5cee0;
+  }
+
+  /* =========================================================
+     VARIANT A — COMMAND STREAM (Linear / Inbox-First Split)
+     ========================================================= */
+  .va-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    padding-bottom: 68px;
+  }
+  .va-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    gap: 16px;
+  }
+  .va-brief {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 20px;
+    background: linear-gradient(90deg, rgba(110,158,255,0.10), rgba(180,142,255,0.06));
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .va-brief-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  .va-moves {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    flex: 1;
+  }
+  .va-move-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .va-move-pill:hover { border-color: var(--accent); }
+  .va-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.9fr);
+    flex: 1;
+    min-height: 0;
+  }
+  .va-left {
+    border-right: 1px solid var(--border);
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .va-right {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    background: #0f1218;
+  }
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .section-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--text-2);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .stream-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 13px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 8px;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .stream-row:hover { border-color: var(--border-strong); background: var(--surface-2); }
+  .stream-row.selected { border-color: var(--accent); background: rgba(110,158,255,0.07); }
+
+  .terminal-box {
+    background: #090b0f;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .terminal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .terminal-log {
+    padding: 12px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    min-height: 150px;
+    max-height: 220px;
+    overflow-y: auto;
+    color: #c9d2e3;
+  }
+  .terminal-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-top: 1px solid var(--border);
+    background: #0d1016;
+  }
+  .terminal-input-row input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+  }
+
+  /* =========================================================
+     VARIANT B — EXECUTIVE WAR ROOM (Altitude Hero + 2-Col Brief)
+     ========================================================= */
+  .vb-shell {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 18px 24px 80px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .vb-hero {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .vb-phases {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .vb-phase {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .vb-phase.active { border-color: var(--accent); background: rgba(110,158,255,0.08); }
+  .vb-grid {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 18px;
+    align-items: start;
+  }
+  .vb-col {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .vb-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.55);
+    z-index: 900;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .vb-drawer {
+    width: min(500px, 92vw);
+    height: 100%;
+    background: var(--surface);
+    border-left: 1px solid var(--border-strong);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* =========================================================
+     VARIANT C — TERMINAL COCKPIT (High-Density Table + Bottom PTY)
+     ========================================================= */
+  .vc-shell {
+    display: grid;
+    grid-template-rows: auto 1fr 225px;
+    height: 100vh;
+    padding-bottom: 56px;
+  }
+  .vc-cmdbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .vc-search {
+    flex: 1;
+    max-width: 440px;
+    background: #0a0c10;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+    outline: none;
+  }
+  .vc-search:focus { border-color: var(--accent); }
+  .vc-body {
+    display: grid;
+    grid-template-columns: 270px 1fr;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .vc-rail {
+    border-right: 1px solid var(--border);
+    background: #0f1218;
+    padding: 12px 14px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .vc-center {
+    overflow-y: auto;
+    padding: 10px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .vc-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .vc-table th {
+    text-align: left;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-3);
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .vc-table td {
+    padding: 7px 8px;
+    border-bottom: 1px solid #1b202b;
+    vertical-align: middle;
+  }
+  .vc-table tr.clickable { cursor: pointer; }
+  .vc-table tr.clickable:hover { background: var(--surface-2); }
+  .vc-table tr.selected { background: rgba(110,158,255,0.11); }
+  .vc-bottom-term {
+    border-top: 1px solid var(--border-strong);
+    background: #080a0e;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Alert strip */
+  .alert-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 7px;
+    font-size: 12px;
+    background: var(--amber-dim);
+    border: 1px solid rgba(245,185,66,0.32);
+    color: #f9d582;
+  }
+  .alert-strip.red {
+    background: var(--red-dim);
+    border-color: rgba(242,109,109,0.35);
+    color: #ffaaaa;
+  }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    font-size: 11px;
+    color: var(--text);
+  }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  details.audit-tray {
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius);
+    padding: 8px 12px;
+    background: rgba(255,255,255,0.015);
+  }
+  details.audit-tray summary {
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text-2);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  details.audit-tray summary::-webkit-details-marker { display: none; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast"></div>
+
+<div class="proto-switcher" role="region" aria-label="Prototype variant switcher">
+  <span class="proto-tag">Prototype</span>
+  <button id="prevVar" title="Previous variant (←)">←</button>
+  <span class="proto-label" id="varLabel">A (Command Stream)</span>
+  <button id="nextVar" title="Next variant (→)">→</button>
+  <button class="proto-reset" id="resetBtn" title="Reset demo state">Reset</button>
+</div>
+
+<script>
+const VARIANTS = [
+  { key: 'A', name: 'Command Stream' },
+  { key: 'B', name: 'Executive War Room' },
+  { key: 'C', name: 'Terminal Cockpit' },
+];
+
+function createInitialProjects() {
+  return {
+    'notebound-core': {
+      name: 'notebound-core',
+      subtitle: 'Agentic Knowledge Engine · M3 Multi-Agent Sync & Auth',
+      sourceOfTruth: 'TRACKER.md + GitHub PRs + 4 live sessions',
+      overallPct: 68,
+      ticketsDone: 11,
+      ticketsTotal: 16,
+      eta: '~3 days at 3 PRs/day',
+      phases: [
+        { name: 'M1 · Foundation', pct: 100, status: 'done', detail: '12/12 tickets' },
+        { name: 'M2 · Local Engine', pct: 100, status: 'done', detail: '9/9 tickets' },
+        { name: 'M3 · Sync & Auth', pct: 68, status: 'active', detail: '11/16 tickets · Now' },
+        { name: 'M4 · Beta Launch', pct: 0, status: 'pending', detail: '0/8 tickets' },
+      ],
+      alerts: [
+        { id: 'al-1', severity: 'red', kind: 'Collision', text: 'claude-sync-01 and agy-worker-03 are both editing src/sync/resolver.ts', action: 'Inspect overlap' },
+        { id: 'al-2', severity: 'amber', kind: 'Stale', text: 'Ticket T-39 (WebSocket backoff) has had no commits for 19h', action: 'Open T-39' },
+      ],
+      needsMe: [
+        {
+          id: 'nm-1',
+          tool: 'claude',
+          session: 'claude --resume sess_9a4f',
+          kind: 'Decision',
+          urgency: 'high',
+          ticket: 'T-42',
+          age: '22m ago',
+          title: 'Token refresh race: silent mutex retry or force re-auth?',
+          summary: 'When two tabs refresh an expired JWT simultaneously, the second call 401s. Agent paused before writing the handler.',
+          quickReplies: ['Use silent retry with mutex', 'Force re-auth on conflict'],
+          log: [
+            '[claude-auth-02 · T-42] Found race in src/auth/refresh.ts:88 when two tabs wake from sleep.',
+            '[claude-auth-02] Option 1: in-memory/BroadcastChannel mutex (~40 LOC, seamless UX).',
+            '[claude-auth-02] Option 2: fail second tab to login screen (~10 LOC, simpler).',
+            '[claude-auth-02] Waiting on CEO call before implementing tests.'
+          ],
+        },
+        {
+          id: 'nm-2',
+          tool: 'agy',
+          session: 'agy://conv/offline-queue-v2',
+          kind: 'Plan Approval',
+          urgency: 'medium',
+          ticket: 'T-46',
+          age: '41m ago',
+          title: 'Approve 4-ticket breakdown for Offline Queue v2 (~380 LOC)',
+          summary: 'Drafted thin tickets in docs/plans/offline-queue.md. Zero new dependencies; reuses existing IndexedDB wrapper.',
+          quickReplies: ['Approved — start T-46a', 'Trim to 2 tickets first'],
+          log: [
+            '[agy-planner] Analyzed M3 offline queue requirements (D41, D44).',
+            '[agy-planner] Proposed 4 tickets: T-46a schema, T-46b enqueue/retry, T-46c UI badge, T-46d chaos test.',
+            '[agy-planner] Per standing rule ("no ticket, no build"), awaiting approval.'
+          ],
+        },
+        {
+          id: 'nm-3',
+          tool: 'claude',
+          session: 'claude --resume sess_3c11',
+          kind: 'Thrash Escalation',
+          urgency: 'high',
+          ticket: 'T-42',
+          age: '9m ago',
+          title: 'Agent stuck in retry loop on sync.test.ts (5 failed runs · 68k tokens)',
+          summary: 'Fake timers are deadlocking with microtask queue; agent keeps tweaking timeouts instead of fixing mock clock.',
+          quickReplies: ['Switch to vi.useRealTimers() for this test', 'Pause and hand off to Antigravity'],
+          log: [
+            '[claude-auth-02] Run #3 FAILED: Timeout 5000ms exceeded in sync.test.ts:114',
+            '[claude-auth-02] Run #4 FAILED: Timeout 5000ms exceeded in sync.test.ts:114',
+            '[claude-auth-02] Run #5 FAILED: Timeout 5000ms exceeded in sync.test.ts:114',
+            '[CoS Rework Guard] Escalated to CEO: 68k tokens spent on 5 consecutive identical failures.'
+          ],
+        }
+      ],
+      autoResolved: [
+        {
+          id: 'ar-1',
+          tool: 'agy',
+          title: 'Which vector index format for local cache?',
+          reason: 'Answered "Use sqlite-vec for MVP" in Claude Code (sess_7b1c) 2h ago',
+          ticket: 'T-41',
+        },
+        {
+          id: 'ar-2',
+          tool: 'claude',
+          title: 'Keep Stripe webhook stubbed during M3?',
+          reason: 'Superseded by Decision D48 committed to docs/ARCHITECTURE.md 4h ago',
+          ticket: 'T-40',
+        },
+        {
+          id: 'ar-3',
+          tool: 'agy',
+          title: 'Should PR #104 include migration rollback?',
+          reason: 'PR #104 was already merged 14h ago',
+          ticket: 'T-38',
+        }
+      ],
+      prsOpen: [
+        {
+          id: 'pr-108',
+          num: 108,
+          title: 'feat(sync): optimistic CRDT merge queue',
+          branch: 'feat/t44-crdt-queue',
+          diff: '+312 / -48',
+          ci: 'pass',
+          ciText: 'CI 4/4 passing',
+          summary: 'Adds offline-safe CRDT merge queue with unit tests; unblocks T-44.',
+          age: '2h ago',
+          url: 'https://github.com/rutvij/notebound-core/pull/108',
+        },
+        {
+          id: 'pr-109',
+          num: 109,
+          title: 'fix(auth): guard expired refresh token on cold start',
+          branch: 'fix/t42-cold-start',
+          diff: '+64 / -19',
+          ci: 'fail',
+          ciText: '1 check failing (e2e/auth)',
+          summary: 'Fixes cold-start 401 loop; e2e/auth test is flaky on CI runner.',
+          age: '45m ago',
+          url: 'https://github.com/rutvij/notebound-core/pull/109',
+        }
+      ],
+      prsMerged: [
+        { id: 'pr-107', num: 107, title: 'feat(telemetry): per-session token & churn collector', mergedAt: '3h ago', summary: 'Tracks file edit churn and retry loops across Claude & Antigravity.' },
+        { id: 'pr-106', num: 106, title: 'refactor(storage): atomic write-temp-rename for local DB', mergedAt: '9h ago', summary: 'Eliminates mid-write corruption on crash (D44).' },
+        { id: 'pr-104', num: 104, title: 'docs(plan): milestone 3 ticket breakdown & schemas', mergedAt: '14h ago', summary: 'Locked 8 tickets for Multi-Agent Sync.' },
+      ],
+      agents: [
+        { id: 'ag-1', name: 'claude-sync-01', tool: 'claude', workType: 'Coding', ticket: 'T-43', task: 'Conflict resolver UI hooks', pct: 75, status: 'active', file: 'src/sync/resolver.ts', collision: true },
+        { id: 'ag-2', name: 'agy-worker-03', tool: 'agy', workType: 'Testing', ticket: 'T-45', task: 'Multi-tab IndexedDB lock tests', pct: 45, status: 'active', file: 'src/sync/resolver.ts', collision: true },
+        { id: 'ag-3', name: 'claude-auth-02', tool: 'claude', workType: 'Blocked', ticket: 'T-42', task: 'Token refresh mutex', pct: 60, status: 'blocked', file: 'src/auth/refresh.ts', collision: false },
+        { id: 'ag-4', name: 'agy-reviewer-01', tool: 'agy', workType: 'Reviewing', ticket: 'PR #108', task: 'Adversarial & security review', pct: 90, status: 'active', file: 'src/sync/crdt.ts', collision: false },
+      ],
+      telemetry: {
+        spend24h: '$14.80',
+        tokens24h: '1.92M',
+        claudeSpend: '$9.40',
+        agySpend: '$5.40',
+        costPerPr: '$4.93',
+        costDelta: '↓ 18% vs 7d avg',
+        efficiencyPct: 78,
+        reworkPct: 22,
+        thrashCallouts: [
+          { label: 'claude-auth-02', detail: 'Edited sync.test.ts 5× across 4 failed runs', cost: '68k tok' },
+          { label: 'File churn', detail: 'src/sync/resolver.ts rewritten 3× across 2 sessions', cost: '41k tok' },
+        ]
+      }
+    },
+    'harness-kit': {
+      name: 'harness-kit',
+      subtitle: 'Cross-Tool Agent Harness (Claude Code + Antigravity)',
+      sourceOfTruth: 'MISSION.md + evals/ + 2 live sessions',
+      overallPct: 42,
+      ticketsDone: 5,
+      ticketsTotal: 12,
+      eta: '~5 days at 1.5 PRs/day',
+      phases: [
+        { name: 'P1 · Audit Arsenal', pct: 100, status: 'done', detail: '3/3 done' },
+        { name: 'P2 · Core Sensors', pct: 55, status: 'active', detail: '2/4 done · Now' },
+        { name: 'P3 · Eval Suite', pct: 10, status: 'pending', detail: '0/3 done' },
+        { name: 'P4 · Drop-in Pack', pct: 0, status: 'pending', detail: '0/2 done' },
+      ],
+      alerts: [
+        { id: 'hk-al-1', severity: 'amber', kind: 'Stale', text: 'Eval task #3 (hook regression) idle for 26h', action: 'Inspect' },
+      ],
+      needsMe: [
+        {
+          id: 'hk-nm-1',
+          tool: 'agy',
+          session: 'agy://conv/harness-sensor-spec',
+          kind: 'Decision',
+          urgency: 'medium',
+          ticket: 'H-06',
+          age: '15m ago',
+          title: 'Run pre-push sensor as git hook or MCP wrapper?',
+          summary: 'Git hook works identically in Claude Code & Antigravity, while MCP wrapper catches tool calls earlier.',
+          quickReplies: ['Git hook for portability', 'Both (belt & suspenders)'],
+          log: [
+            '[agy-architect] Comparing git pre-push hook vs MCP tool guard for cross-tool portability.',
+            '[agy-architect] Recommending git hook first — zero vendor lock-in.'
+          ],
+        }
+      ],
+      autoResolved: [
+        { id: 'hk-ar-1', tool: 'claude', title: 'Include superpowers full pack or cherry-pick?', reason: 'Answered in MISSION.md (cherry-pick only)', ticket: 'H-02' }
+      ],
+      prsOpen: [
+        { id: 'pr-14', num: 14, title: 'feat(evals): add deterministic lint sensor benchmark', branch: 'feat/eval-lint', diff: '+148 / -12', ci: 'pass', ciText: 'CI 3/3 passing', summary: 'Benchmarks pre-commit lint sensor across 5 seeded bugs.', age: '3h ago', url: '#' }
+      ],
+      prsMerged: [
+        { id: 'pr-13', num: 13, title: 'docs: cherry-pick skill ownership matrix', mergedAt: '6h ago', summary: 'Assigns exactly one skill per job (interview, plan, TDD, review).' }
+      ],
+      agents: [
+        { id: 'hk-ag-1', name: 'agy-architect', tool: 'agy', workType: 'Planning', ticket: 'H-06', task: 'Portable sensor spec', pct: 80, status: 'blocked', file: 'docs/sensors.md', collision: false },
+        { id: 'hk-ag-2', name: 'claude-eval-01', tool: 'claude', workType: 'Testing', ticket: 'H-07', task: 'Run 3 baseline eval tasks', pct: 50, status: 'active', file: 'evals/runner.py', collision: false },
+      ],
+      telemetry: {
+        spend24h: '$4.10',
+        tokens24h: '510k',
+        claudeSpend: '$2.30',
+        agySpend: '$1.80',
+        costPerPr: '$4.10',
+        costDelta: '↓ 6% vs 7d avg',
+        efficiencyPct: 91,
+        reworkPct: 9,
+        thrashCallouts: [
+          { label: 'Clean run', detail: 'No thrash loops detected in the last 24h', cost: '0 tok' }
+        ]
+      }
+    }
+  };
+}
+
+// App State
+const state = {
+  projects: createInitialProjects(),
+  activeProject: 'notebound-core',
+  variant: getVariantFromUrl(),
+  selectedItemId: null, // selected Needs Me id
+  drawerOpenB: false,
+  cmdFilter: '',
+  mergeConfirmId: null,
+};
+
+function getVariantFromUrl() {
+  const p = new URLSearchParams(window.location.search).get('variant');
+  if (p && VARIANTS.some(v => v.key === p.toUpperCase())) return p.toUpperCase();
+  return 'A';
+}
+
+function setVariant(key) {
+  state.variant = key;
+  const url = new URL(window.location.href);
+  url.searchParams.set('variant', key);
+  try { window.history.replaceState({}, '', url); } catch (e) {}
+  render();
+}
+
+function proj() { return state.projects[state.activeProject]; }
+
+function ensureSelection() {
+  const p = proj();
+  if (!p.needsMe.some(x => x.id === state.selectedItemId)) {
+    state.selectedItemId = p.needsMe[0]?.id || null;
+  }
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+// Mutations (live in-memory state updates)
+function resolveNeedsMe(id, replyText) {
+  const p = proj();
+  const idx = p.needsMe.findIndex(x => x.id === id);
+  if (idx === -1) return;
+  const item = p.needsMe[idx];
+  p.needsMe.splice(idx, 1);
+  p.autoResolved.unshift({
+    id: 'ar-' + Date.now(),
+    tool: item.tool,
+    title: item.title,
+    reason: replyText ? `You replied "${replyText}" just now — synced to cross-chat memory` : 'Dismissed by CEO just now',
+    ticket: item.ticket,
+  });
+  // Unblock matching agent if any
+  const ag = p.agents.find(a => a.ticket === item.ticket && a.status === 'blocked');
+  if (ag) { ag.status = 'active'; ag.workType = 'Coding'; ag.pct = Math.min(95, ag.pct + 10); }
+  state.drawerOpenB = false;
+  ensureSelection();
+  showToast(`Unblocked ${item.ticket}: "${replyText || 'Resolved'}"`);
+  render();
+}
+
+function restoreAutoResolved(id) {
+  const p = proj();
+  const idx = p.autoResolved.findIndex(x => x.id === id);
+  if (idx === -1) return;
+  const item = p.autoResolved.splice(idx, 1)[0];
+  p.needsMe.push({
+    id: 'nm-restored-' + Date.now(),
+    tool: item.tool,
+    session: item.tool === 'claude' ? 'claude --resume restored_sess' : 'agy://conv/restored',
+    kind: 'Restored',
+    urgency: 'medium',
+    ticket: item.ticket,
+    age: 'just restored',
+    title: item.title,
+    summary: `Restored from Auto-Resolved tray (was suppressed: ${item.reason}).`,
+    quickReplies: ['Confirm original answer', 'Re-open with new direction'],
+    log: [`[CoS] Restored "${item.title}" to Needs Me queue.`],
+  });
+  ensureSelection();
+  showToast(`Restored "${item.title}" to Needs Me`);
+  render();
+}
+
+function mergePr(id) {
+  const p = proj();
+  const idx = p.prsOpen.findIndex(x => x.id === id);
+  if (idx === -1) return;
+  const pr = p.prsOpen[idx];
+  if (pr.ci === 'fail' && state.mergeConfirmId !== id) {
+    state.mergeConfirmId = id;
+    showToast(`PR #${pr.num} has a failing check — click Merge again to confirm`);
+    render();
+    return;
+  }
+  state.mergeConfirmId = null;
+  p.prsOpen.splice(idx, 1);
+  p.prsMerged.unshift({
+    id: pr.id,
+    num: pr.num,
+    title: pr.title,
+    mergedAt: 'just now',
+    summary: pr.summary,
+  });
+  p.ticketsDone = Math.min(p.ticketsTotal, p.ticketsDone + 1);
+  p.overallPct = Math.round((p.ticketsDone / p.ticketsTotal) * 100);
+  const activePhase = p.phases.find(ph => ph.status === 'active');
+  if (activePhase) activePhase.pct = p.overallPct;
+  showToast(`Merged PR #${pr.num} → Project now at ${p.overallPct}%`);
+  render();
+}
+
+function computeNextMoves(p) {
+  const moves = [];
+  const greenPr = p.prsOpen.find(pr => pr.ci === 'pass');
+  if (greenPr) moves.push({ label: `Merge PR #${greenPr.num} (${greenPr.ciText})`, type: 'pr', id: greenPr.id });
+  p.needsMe.slice(0, 2).forEach(nm => {
+    moves.push({ label: `${nm.kind}: ${nm.title.slice(0, 44)}${nm.title.length > 44 ? '…' : ''}`, type: 'nm', id: nm.id });
+  });
+  if (moves.length < 3 && p.alerts.length) {
+    moves.push({ label: `${p.alerts[0].kind}: ${p.alerts[0].text.slice(0, 46)}…`, type: 'alert', id: p.alerts[0].id });
+  }
+  return moves.slice(0, 3);
+}
+
+function toolBadge(tool) {
+  return tool === 'claude'
+    ? `<span class="badge badge-claude">Claude Code</span>`
+    : `<span class="badge badge-agy">Antigravity</span>`;
+}
+
+function kindBadge(kind) {
+  if (kind === 'Thrash Escalation') return `<span class="badge badge-red">${kind}</span>`;
+  if (kind === 'Plan Approval') return `<span class="badge badge-purple">${kind}</span>`;
+  return `<span class="badge badge-amber">${kind}</span>`;
+}
+
+function projectSelectHtml() {
+  return `<select class="project-select" id="projectSelect" aria-label="Switch project">
+    ${Object.keys(state.projects).map(k => `<option value="${k}" ${k === state.activeProject ? 'selected' : ''}>${k}</option>`).join('')}
+  </select>`;
+}
+
+function auditTrayHtml(p) {
+  if (!p.autoResolved.length) return '';
+  return `
+    <details class="audit-tray">
+      <summary>
+        <span><strong>Auto-resolved (${p.autoResolved.length})</strong> — hidden because you answered or merged elsewhere</span>
+        <span class="dim">Click to inspect ▾</span>
+      </summary>
+      <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+        ${p.autoResolved.map(ar => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 9px;background:var(--surface);border:1px solid var(--border);border-radius:6px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                ${toolBadge(ar.tool)}
+                <span class="mono dim">${ar.ticket}</span>
+                <span style="font-weight:500;">${ar.title}</span>
+              </div>
+              <div class="muted" style="font-size:11.5px;margin-top:2px;">↳ ${ar.reason}</div>
+            </div>
+            <button class="btn btn-xs" data-restore="${ar.id}">Restore</button>
+          </div>
+        `).join('')}
+      </div>
+    </details>
+  `;
+}
+
+function terminalDrawerInner(item) {
+  if (!item) {
+    return `
+      <div class="terminal-box">
+        <div class="terminal-head">
+          <span class="mono muted">CoS Interactive Session</span>
+          <span class="badge badge-green">All clear</span>
+        </div>
+        <div class="terminal-log" style="display:flex;align-items:center;justify-content:center;color:var(--green);">
+          ✓ No conversations waiting on you. Fleet is unblocked.
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="terminal-box">
+      <div class="terminal-head">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          ${toolBadge(item.tool)}
+          <span class="mono" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.session}</span>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-xs btn-ghost" data-dismiss="${item.id}">Dismiss</button>
+        </div>
+      </div>
+      <div style="padding:10px 12px;border-bottom:1px solid var(--border);background:var(--surface);">
+        <div style="font-weight:600;margin-bottom:3px;">${item.title}</div>
+        <div class="muted" style="font-size:12px;">${item.summary}</div>
+        <div class="chips">
+          ${item.quickReplies.map(qr => `<button class="chip" data-quick-reply="${item.id}" data-reply-text="${qr.replace(/"/g, '&quot;')}">↵ ${qr}</button>`).join('')}
+        </div>
+      </div>
+      <div class="terminal-log">
+        ${item.log.map(line => `<div>${line}</div>`).join('')}
+      </div>
+      <div class="terminal-input-row">
+        <span class="mono" style="color:var(--accent);">$</span>
+        <input id="termReplyInput" type="text" placeholder="Type reply or command to unblock ${item.ticket}… (Enter)" data-reply-id="${item.id}" />
+        <button class="btn btn-primary btn-xs" id="termReplySend" data-reply-id="${item.id}">Send</button>
+      </div>
+    </div>
+  `;
+}
+
+/* =========================================================
+   RENDER VARIANT A — COMMAND STREAM
+   ========================================================= */
+function renderVariantA(p) {
+  const moves = computeNextMoves(p);
+  const selected = p.needsMe.find(x => x.id === state.selectedItemId) || null;
+  return `
+  <div class="va-shell">
+    <header class="va-topbar">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <span style="font-weight:700;letter-spacing:-0.01em;">Chief of Staff</span>
+        ${projectSelectHtml()}
+        <span class="muted">${p.subtitle}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:14px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="muted">Project</span>
+          <div class="progress-track" style="width:110px;"><div class="progress-fill green" style="width:${p.overallPct}%"></div></div>
+          <span class="mono" style="font-weight:600;">${p.overallPct}%</span>
+        </div>
+        <span class="mono muted">${p.telemetry.spend24h} · ${p.telemetry.efficiencyPct}% eff</span>
+        <span class="dim"><span class="kbd">j</span>/<span class="kbd">k</span> nav · <span class="kbd">r</span> reply</span>
+      </div>
+    </header>
+
+    <div class="va-brief">
+      <span class="va-brief-label">30s Executive Brief</span>
+      <div class="va-moves">
+        ${moves.length ? moves.map((m, i) => `
+          <button class="va-move-pill" data-move-type="${m.type}" data-move-id="${m.id}">
+            <span class="mono" style="color:var(--accent);font-weight:700;">${i + 1}.</span>
+            <span>${m.label}</span>
+          </button>
+        `).join('') : `<span class="badge badge-green">✓ All blockers cleared — fleet running smoothly</span>`}
+      </div>
+    </div>
+
+    <div class="va-main">
+      <section class="va-left">
+        ${p.alerts.map(a => `
+          <div class="alert-strip ${a.severity === 'red' ? 'red' : ''}">
+            <div><strong>${a.kind}:</strong> ${a.text}</div>
+            <span class="mono" style="font-size:11px;opacity:0.85;">${a.action}</span>
+          </div>
+        `).join('')}
+
+        <div>
+          <div class="section-head">
+            <div class="section-title">Needs Me <span class="badge ${p.needsMe.length ? 'badge-amber' : 'badge-green'}">${p.needsMe.length}</span></div>
+            <span class="dim">Smart-filtered across Claude & Antigravity</span>
+          </div>
+          ${p.needsMe.length ? p.needsMe.map(nm => `
+            <div class="stream-row ${nm.id === state.selectedItemId ? 'selected' : ''}" data-select-nm="${nm.id}">
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:4px;">
+                  ${kindBadge(nm.kind)}
+                  ${toolBadge(nm.tool)}
+                  <span class="mono dim">${nm.ticket}</span>
+                  <span class="dim">· ${nm.age}</span>
+                </div>
+                <div style="font-weight:600;margin-bottom:2px;">${nm.title}</div>
+                <div class="muted" style="font-size:12px;">${nm.summary}</div>
+              </div>
+              <button class="btn btn-xs" data-select-nm="${nm.id}">Reply →</button>
+            </div>
+          `).join('') : `<div class="card" style="color:var(--green);border-style:dashed;">✓ Inbox zero — no unresolved questions waiting on you.</div>`}
+          <div style="margin-top:8px;">${auditTrayHtml(p)}</div>
+        </div>
+
+        <div>
+          <div class="section-head">
+            <div class="section-title">24h PR Command <span class="badge badge-neutral">${p.prsOpen.length} open · ${p.prsMerged.length} merged</span></div>
+            <span class="dim">Fast one-click merge</span>
+          </div>
+          ${p.prsOpen.map(pr => `
+            <div class="stream-row" style="cursor:default;">
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px;">
+                  <span class="mono" style="font-weight:700;">#${pr.num}</span>
+                  <span style="font-weight:600;">${pr.title}</span>
+                  <span class="mono dim">${pr.diff}</span>
+                  <span class="badge ${pr.ci === 'pass' ? 'badge-green' : 'badge-red'}">${pr.ciText}</span>
+                </div>
+                <div class="muted" style="font-size:12px;">${pr.summary}</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-shrink:0;">
+                <button class="btn btn-xs ${pr.ci === 'pass' ? 'btn-green' : 'btn-amber'}" data-merge-pr="${pr.id}">
+                  ${state.mergeConfirmId === pr.id ? 'Confirm Merge' : 'Merge'}
+                </button>
+                <a class="btn btn-xs btn-ghost" href="${pr.url}" target="_blank" rel="noreferrer" style="text-decoration:none;">GitHub ↗</a>
+              </div>
+            </div>
+          `).join('')}
+
+          <div class="card" style="margin-top:8px;background:rgba(61,214,140,0.04);">
+            <div class="section-title" style="margin-bottom:6px;color:var(--green);">Shipped in last 24h (${p.prsMerged.length})</div>
+            ${p.prsMerged.map(pr => `
+              <div style="display:flex;gap:8px;padding:4px 0;border-top:1px solid #1b222c;">
+                <span class="mono dim">#${pr.num}</span>
+                <div><span style="font-weight:500;">${pr.title}</span> <span class="dim">· ${pr.mergedAt}</span> — <span class="muted">${pr.summary}</span></div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </section>
+
+      <aside class="va-right">
+        <div>
+          <div class="section-head">
+            <div class="section-title">Interactive Reply / Session Drawer</div>
+            <span class="dim">Inline unblock</span>
+          </div>
+          ${terminalDrawerInner(selected)}
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <div class="section-title">Active Agents & Tasks (${p.agents.length})</div>
+            <span class="dim">${p.ticketsDone}/${p.ticketsTotal} tickets</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            ${p.agents.map(ag => `
+              <div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    ${toolBadge(ag.tool)}
+                    <span class="mono" style="font-weight:600;">${ag.ticket}</span>
+                    <span>${ag.task}</span>
+                  </div>
+                  <span class="badge ${ag.status === 'blocked' ? 'badge-red' : 'badge-neutral'}">${ag.workType} · ${ag.pct}%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill ${ag.status === 'blocked' ? 'amber' : 'green'}" style="width:${ag.pct}%"></div></div>
+                <div class="dim mono" style="font-size:11px;margin-top:3px;">${ag.name} · ${ag.file} ${ag.collision ? '<span style="color:var(--red);">⚠ collision</span>' : ''}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <div class="section-title">Token Burn & Efficiency</div>
+            <span class="badge ${p.telemetry.efficiencyPct >= 80 ? 'badge-green' : 'badge-amber'}">${p.telemetry.efficiencyPct}% efficient · ${p.telemetry.reworkPct}% rework</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;">
+            <div style="background:var(--surface-2);padding:8px;border-radius:6px;">
+              <div class="dim" style="font-size:11px;">24h Spend</div>
+              <div class="mono" style="font-size:15px;font-weight:700;">${p.telemetry.spend24h}</div>
+              <div class="dim" style="font-size:10.5px;">${p.telemetry.tokens24h} tok</div>
+            </div>
+            <div style="background:var(--surface-2);padding:8px;border-radius:6px;">
+              <div class="dim" style="font-size:11px;">Cost / Merged PR</div>
+              <div class="mono" style="font-size:15px;font-weight:700;">${p.telemetry.costPerPr}</div>
+              <div style="font-size:10.5px;color:var(--green);">${p.telemetry.costDelta}</div>
+            </div>
+            <div style="background:var(--surface-2);padding:8px;border-radius:6px;">
+              <div class="dim" style="font-size:11px;">Split</div>
+              <div class="mono" style="font-size:12px;margin-top:2px;color:var(--claude);">CC ${p.telemetry.claudeSpend}</div>
+              <div class="mono" style="font-size:12px;color:var(--agy);">AGY ${p.telemetry.agySpend}</div>
+            </div>
+          </div>
+          ${p.telemetry.thrashCallouts.map(t => `
+            <div style="display:flex;justify-content:space-between;gap:8px;padding:6px 8px;background:var(--surface-2);border-radius:6px;margin-top:6px;font-size:11.5px;">
+              <span><strong>${t.label}:</strong> <span class="muted">${t.detail}</span></span>
+              <span class="mono" style="color:var(--amber);white-space:nowrap;">${t.cost}</span>
+            </div>
+          `).join('')}
+        </div>
+      </aside>
+    </div>
+  </div>`;
+}
+
+/* =========================================================
+   RENDER VARIANT B — EXECUTIVE WAR ROOM (Altitude Hero + 2-Col)
+   ========================================================= */
+function renderVariantB(p) {
+  const moves = computeNextMoves(p);
+  const selected = p.needsMe.find(x => x.id === state.selectedItemId) || null;
+  return `
+  <div class="vb-shell">
+    <section class="vb-hero">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <span class="badge badge-purple">Chief of Staff</span>
+          ${projectSelectHtml()}
+          <span class="muted">${p.subtitle}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;">
+          <span class="dim">Source: ${p.sourceOfTruth}</span>
+          <span class="badge badge-green">${p.overallPct}% complete · ${p.eta}</span>
+        </div>
+      </div>
+
+      <div class="vb-phases">
+        ${p.phases.map(ph => `
+          <div class="vb-phase ${ph.status === 'active' ? 'active' : ''}">
+            <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+              <span style="font-weight:600;">${ph.name}</span>
+              <span class="mono ${ph.status === 'done' ? 'muted' : ''}">${ph.pct}%</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill ${ph.status === 'done' ? 'green' : ''}" style="width:${ph.pct}%"></div></div>
+            <div class="dim" style="font-size:11px;margin-top:5px;">${ph.detail}</div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--border);">
+        <span class="va-brief-label">Your Next 3 Moves</span>
+        ${moves.length ? moves.map((m, i) => `
+          <button class="va-move-pill" data-move-type="${m.type}" data-move-id="${m.id}" data-open-b="1">
+            <span class="mono" style="color:var(--accent);font-weight:700;">${i + 1}.</span>
+            <span>${m.label}</span>
+          </button>
+        `).join('') : `<span class="badge badge-green">✓ Everything unblocked</span>`}
+      </div>
+    </section>
+
+    ${p.alerts.length ? `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px;">
+        ${p.alerts.map(a => `<div class="alert-strip ${a.severity === 'red' ? 'red' : ''}"><span><strong>${a.kind}:</strong> ${a.text}</span><span class="mono" style="font-size:11px;">${a.action}</span></div>`).join('')}
+      </div>
+    ` : ''}
+
+    <div class="vb-grid">
+      <div class="vb-col">
+        <div class="card">
+          <div class="section-head">
+            <div class="section-title">CEO Action Queue (Needs Me) <span class="badge ${p.needsMe.length ? 'badge-amber' : 'badge-green'}">${p.needsMe.length}</span></div>
+            <span class="dim">Click any item to reply</span>
+          </div>
+          ${p.needsMe.length ? p.needsMe.map(nm => `
+            <div class="stream-row" data-select-nm="${nm.id}" data-open-b="1">
+              <div>
+                <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+                  ${kindBadge(nm.kind)} ${toolBadge(nm.tool)} <span class="mono dim">${nm.ticket} · ${nm.age}</span>
+                </div>
+                <div style="font-weight:600;">${nm.title}</div>
+                <div class="muted" style="font-size:12px;margin-top:2px;">${nm.summary}</div>
+                <div class="chips">
+                  ${nm.quickReplies.map(qr => `<button class="chip" data-quick-reply="${nm.id}" data-reply-text="${qr.replace(/"/g, '&quot;')}">✓ ${qr}</button>`).join('')}
+                </div>
+              </div>
+              <button class="btn btn-xs" data-select-nm="${nm.id}" data-open-b="1">Open Drawer</button>
+            </div>
+          `).join('') : `<div style="color:var(--green);padding:10px 0;">✓ No conversations waiting on you.</div>`}
+          <div style="margin-top:8px;">${auditTrayHtml(p)}</div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <div class="section-title">24h PRs — Merge Gate & Shipped Digest</div>
+            <span class="dim">${p.prsOpen.length} ready · ${p.prsMerged.length} shipped</span>
+          </div>
+          ${p.prsOpen.map(pr => `
+            <div class="stream-row" style="cursor:default;">
+              <div>
+                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                  <span class="mono" style="font-weight:700;">#${pr.num}</span>
+                  <span style="font-weight:600;">${pr.title}</span>
+                  <span class="mono dim">${pr.diff}</span>
+                  <span class="badge ${pr.ci === 'pass' ? 'badge-green' : 'badge-red'}">${pr.ciText}</span>
+                </div>
+                <div class="muted" style="font-size:12px;margin-top:3px;">${pr.summary}</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-shrink:0;">
+                <button class="btn btn-xs ${pr.ci === 'pass' ? 'btn-green' : 'btn-amber'}" data-merge-pr="${pr.id}">
+                  ${state.mergeConfirmId === pr.id ? 'Confirm' : 'Merge'}
+                </button>
+                <a class="btn btn-xs btn-ghost" href="${pr.url}" target="_blank" style="text-decoration:none;">GitHub ↗</a>
+              </div>
+            </div>
+          `).join('')}
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+            <div class="section-title" style="margin-bottom:6px;color:var(--green);">Shipped in last 24h</div>
+            ${p.prsMerged.map(pr => `
+              <div style="padding:4px 0;font-size:12px;">
+                <span class="mono dim">#${pr.num}</span> <strong>${pr.title}</strong> <span class="dim">(${pr.mergedAt})</span> — <span class="muted">${pr.summary}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div class="vb-col">
+        <div class="card">
+          <div class="section-head">
+            <div class="section-title">Active Agent Fleet (${p.agents.length})</div>
+            <span class="dim">Live progress</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            ${p.agents.map(ag => `
+              <div style="padding:10px;background:var(--surface-2);border:1px solid ${ag.collision ? 'rgba(242,109,109,0.4)' : 'var(--border)'};border-radius:8px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    ${toolBadge(ag.tool)}
+                    <span class="mono" style="font-weight:700;">${ag.name}</span>
+                  </div>
+                  <span class="badge ${ag.status === 'blocked' ? 'badge-red' : 'badge-neutral'}">${ag.workType}</span>
+                </div>
+                <div style="font-weight:500;margin-bottom:6px;"><span class="mono muted">${ag.ticket}</span> · ${ag.task}</div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <div class="progress-track" style="flex:1;"><div class="progress-fill ${ag.status === 'blocked' ? 'amber' : 'green'}" style="width:${ag.pct}%"></div></div>
+                  <span class="mono" style="font-size:11.5px;">${ag.pct}%</span>
+                </div>
+                <div class="mono dim" style="font-size:11px;margin-top:4px;">${ag.file} ${ag.collision ? '<span style="color:var(--red);">· ⚠ overlapping file</span>' : ''}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <div class="section-title">Efficiency & Rework Guard</div>
+            <span class="badge ${p.telemetry.efficiencyPct >= 80 ? 'badge-green' : 'badge-amber'}">${p.telemetry.efficiencyPct}% useful · ${p.telemetry.reworkPct}% rework</span>
+          </div>
+          <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px;">
+            <div><span class="mono" style="font-size:22px;font-weight:700;">${p.telemetry.spend24h}</span> <span class="muted">last 24h (${p.telemetry.tokens24h})</span></div>
+            <div class="mono" style="color:var(--green);">${p.telemetry.costPerPr}/PR (${p.telemetry.costDelta})</div>
+          </div>
+          <div class="progress-track" style="height:8px;margin-bottom:10px;">
+            <div class="progress-fill green" style="width:${p.telemetry.efficiencyPct}%"></div>
+          </div>
+          ${p.telemetry.thrashCallouts.map(t => `
+            <div style="display:flex;justify-content:space-between;gap:8px;padding:7px 9px;background:var(--surface-2);border-radius:6px;margin-top:6px;font-size:12px;">
+              <span><strong>${t.label}:</strong> <span class="muted">${t.detail}</span></span>
+              <span class="mono" style="color:var(--amber);white-space:nowrap;">${t.cost}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+
+    ${state.drawerOpenB && selected ? `
+      <div class="vb-drawer-backdrop" id="drawerBackdropB">
+        <div class="vb-drawer">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>Unblock ${selected.ticket}</strong>
+            <button class="btn btn-xs" id="closeDrawerB">Close ✕</button>
+          </div>
+          ${terminalDrawerInner(selected)}
+        </div>
+      </div>
+    ` : ''}
+  </div>`;
+}
+
+/* =========================================================
+   RENDER VARIANT C — TERMINAL COCKPIT (Dense Table + Bottom PTY)
+   ========================================================= */
+function renderVariantC(p) {
+  const q = state.cmdFilter.trim().toLowerCase();
+  const filteredNm = p.needsMe.filter(x => !q || (x.title + x.ticket + x.kind + x.tool).toLowerCase().includes(q));
+  const filteredPr = p.prsOpen.filter(x => !q || (x.title + '#' + x.num).toLowerCase().includes(q));
+  const selected = p.needsMe.find(x => x.id === state.selectedItemId) || null;
+  const moves = computeNextMoves(p);
+
+  return `
+  <div class="vc-shell">
+    <header class="vc-cmdbar">
+      <span class="mono" style="font-weight:700;color:var(--accent);">cos://</span>
+      ${projectSelectHtml()}
+      <input class="vc-search" id="vcSearch" type="text" value="${state.cmdFilter.replace(/"/g, '&quot;')}" placeholder="Filter tickets, PRs, agents… (type / to focus)" />
+      <div style="display:flex;align-items:center;gap:10px;margin-left:auto;">
+        <span class="mono muted">M3 ${p.overallPct}% (${p.ticketsDone}/${p.ticketsTotal})</span>
+        <span class="mono" style="color:var(--amber);">${p.telemetry.reworkPct}% rework</span>
+        <span class="mono">${p.telemetry.spend24h}</span>
+      </div>
+    </header>
+
+    <div class="vc-body">
+      <aside class="vc-rail">
+        <div>
+          <div class="section-title" style="margin-bottom:6px;">Next 3 Moves</div>
+          ${moves.length ? moves.map((m, i) => `
+            <div style="padding:6px 8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;margin-bottom:6px;font-size:11.5px;cursor:pointer;" data-move-type="${m.type}" data-move-id="${m.id}">
+              <span class="mono" style="color:var(--accent);">${i + 1}.</span> ${m.label}
+            </div>
+          `).join('') : `<div class="badge badge-green">All clear</div>`}
+        </div>
+
+        <div>
+          <div class="section-title" style="margin-bottom:6px;">Project Altitude</div>
+          ${p.phases.map(ph => `
+            <div style="margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">
+                <span class="${ph.status === 'active' ? '' : 'muted'}">${ph.name}</span>
+                <span class="mono dim">${ph.pct}%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill ${ph.status === 'done' ? 'green' : ''}" style="width:${ph.pct}%"></div></div>
+            </div>
+          `).join('')}
+        </div>
+
+        <div>
+          <div class="section-title" style="margin-bottom:6px;">Thrash & Burn</div>
+          <div class="mono" style="font-size:12px;margin-bottom:6px;">${p.telemetry.spend24h} · ${p.telemetry.costPerPr}/PR · ${p.telemetry.efficiencyPct}% eff</div>
+          ${p.telemetry.thrashCallouts.map(t => `
+            <div style="padding:6px 8px;background:var(--surface);border-left:2px solid var(--amber);margin-bottom:6px;font-size:11px;">
+              <strong>${t.label}</strong> (${t.cost})<br><span class="muted">${t.detail}</span>
+            </div>
+          `).join('')}
+        </div>
+
+        <div>
+          <div class="section-title" style="margin-bottom:6px;color:var(--green);">Shipped 24h (${p.prsMerged.length})</div>
+          ${p.prsMerged.map(pr => `
+            <div style="font-size:11.5px;padding:4px 0;border-bottom:1px solid #1b202b;">
+              <span class="mono dim">#${pr.num}</span> ${pr.title} <span class="dim">· ${pr.mergedAt}</span>
+            </div>
+          `).join('')}
+        </div>
+      </aside>
+
+      <main class="vc-center">
+        ${p.alerts.map(a => `
+          <div class="alert-strip ${a.severity === 'red' ? 'red' : ''}" style="padding:6px 10px;">
+            <span class="mono" style="font-size:11.5px;">[${a.kind.toUpperCase()}] ${a.text}</span>
+          </div>
+        `).join('')}
+
+        <div>
+          <div class="section-head">
+            <div class="section-title">Needs Me (${filteredNm.length})</div>
+            <span class="dim">Click row to load into bottom terminal</span>
+          </div>
+          <table class="vc-table">
+            <thead><tr><th>Type</th><th>Tool</th><th>Ticket</th><th>Question / Escalation</th><th>Age</th><th>Action</th></tr></thead>
+            <tbody>
+              ${filteredNm.length ? filteredNm.map(nm => `
+                <tr class="clickable ${nm.id === state.selectedItemId ? 'selected' : ''}" data-select-nm="${nm.id}">
+                  <td>${kindBadge(nm.kind)}</td>
+                  <td>${toolBadge(nm.tool)}</td>
+                  <td class="mono">${nm.ticket}</td>
+                  <td><strong>${nm.title}</strong></td>
+                  <td class="dim">${nm.age}</td>
+                  <td><button class="btn btn-xs" data-dismiss="${nm.id}">Dismiss</button></td>
+                </tr>
+              `).join('') : `<tr><td colspan="6" style="color:var(--green);padding:10px;">✓ Inbox clear</td></tr>`}
+            </tbody>
+          </table>
+          <div style="margin-top:8px;">${auditTrayHtml(p)}</div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+          <div>
+            <div class="section-title" style="margin-bottom:6px;">Open PRs (24h)</div>
+            <table class="vc-table">
+              <thead><tr><th>PR</th><th>Summary</th><th>CI</th><th></th></tr></thead>
+              <tbody>
+                ${filteredPr.length ? filteredPr.map(pr => `
+                  <tr>
+                    <td class="mono">#${pr.num}</td>
+                    <td><strong>${pr.title}</strong><div class="dim" style="font-size:11px;">${pr.diff} · ${pr.summary}</div></td>
+                    <td><span class="badge ${pr.ci === 'pass' ? 'badge-green' : 'badge-red'}">${pr.ci === 'pass' ? 'PASS' : 'FAIL'}</span></td>
+                    <td><button class="btn btn-xs ${pr.ci === 'pass' ? 'btn-green' : 'btn-amber'}" data-merge-pr="${pr.id}">${state.mergeConfirmId === pr.id ? 'Sure?' : 'Merge'}</button></td>
+                  </tr>
+                `).join('') : `<tr><td colspan="4" class="dim">No open PRs</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+
+          <div>
+            <div class="section-title" style="margin-bottom:6px;">Active Agents</div>
+            <table class="vc-table">
+              <thead><tr><th>Agent</th><th>Task</th><th>Progress</th></tr></thead>
+              <tbody>
+                ${p.agents.map(ag => `
+                  <tr>
+                    <td>${toolBadge(ag.tool)}<div class="mono dim" style="font-size:10.5px;margin-top:2px;">${ag.name}</div></td>
+                    <td><span class="mono">${ag.ticket}</span> ${ag.task}<div class="dim mono" style="font-size:10.5px;">${ag.file} ${ag.collision ? '<span style="color:var(--red);">⚠</span>' : ''}</div></td>
+                    <td style="width:110px;">
+                      <div class="progress-track"><div class="progress-fill ${ag.status === 'blocked' ? 'amber' : 'green'}" style="width:${ag.pct}%"></div></div>
+                      <div class="mono dim" style="font-size:10.5px;margin-top:2px;">${ag.workType} · ${ag.pct}%</div>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <footer class="vc-bottom-term">
+      ${selected ? `
+        <div class="terminal-head">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="dot dot-accent"></span>
+            ${toolBadge(selected.tool)}
+            <span class="mono">${selected.session}</span>
+            <span class="muted">— ${selected.title}</span>
+          </div>
+          <div style="display:flex;gap:6px;">
+            ${selected.quickReplies.map(qr => `<button class="chip" style="margin:0;" data-quick-reply="${selected.id}" data-reply-text="${qr.replace(/"/g, '&quot;')}">↵ ${qr}</button>`).join('')}
+          </div>
+        </div>
+        <div class="terminal-log" style="flex:1;min-height:0;max-height:none;">
+          ${selected.log.map(l => `<div>${l}</div>`).join('')}
+        </div>
+        <div class="terminal-input-row">
+          <span class="mono" style="color:var(--accent);">cos:${selected.ticket}&gt;</span>
+          <input id="termReplyInput" type="text" placeholder="Reply directly to ${selected.tool === 'claude' ? 'Claude Code' : 'Antigravity'} session… (Enter)" data-reply-id="${selected.id}" />
+          <button class="btn btn-primary btn-xs" id="termReplySend" data-reply-id="${selected.id}">Send</button>
+        </div>
+      ` : `
+        <div class="terminal-log" style="display:flex;align-items:center;justify-content:center;color:var(--green);">
+          ✓ No blocked sessions. Select another project or click Reset on the prototype bar to replay.
+        </div>
+      `}
+    </footer>
+  </div>`;
+}
+
+function render() {
+  ensureSelection();
+  const p = proj();
+  const app = document.getElementById('app');
+  if (state.variant === 'A') app.innerHTML = renderVariantA(p);
+  else if (state.variant === 'B') app.innerHTML = renderVariantB(p);
+  else app.innerHTML = renderVariantC(p);
+
+  const cur = VARIANTS.find(v => v.key === state.variant);
+  document.getElementById('varLabel').textContent = `${cur.key} (${cur.name})`;
+
+  bindEvents();
+}
+
+function bindEvents() {
+  const sel = document.getElementById('projectSelect');
+  if (sel) sel.addEventListener('change', e => {
+    state.activeProject = e.target.value;
+    state.selectedItemId = null;
+    state.mergeConfirmId = null;
+    state.drawerOpenB = false;
+    render();
+  });
+
+  document.querySelectorAll('[data-select-nm]').forEach(el => {
+    el.addEventListener('click', e => {
+      if (e.target.closest('[data-quick-reply]') || e.target.closest('[data-dismiss]')) return;
+      state.selectedItemId = el.getAttribute('data-select-nm');
+      if (el.getAttribute('data-open-b') === '1') state.drawerOpenB = true;
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-quick-reply]').forEach(el => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      resolveNeedsMe(el.getAttribute('data-quick-reply'), el.getAttribute('data-reply-text'));
+    });
+  });
+
+  document.querySelectorAll('[data-dismiss]').forEach(el => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      resolveNeedsMe(el.getAttribute('data-dismiss'), '');
+    });
+  });
+
+  document.querySelectorAll('[data-restore]').forEach(el => {
+    el.addEventListener('click', () => restoreAutoResolved(el.getAttribute('data-restore')));
+  });
+
+  document.querySelectorAll('[data-merge-pr]').forEach(el => {
+    el.addEventListener('click', () => mergePr(el.getAttribute('data-merge-pr')));
+  });
+
+  document.querySelectorAll('[data-move-type]').forEach(el => {
+    el.addEventListener('click', () => {
+      const t = el.getAttribute('data-move-type');
+      const id = el.getAttribute('data-move-id');
+      if (t === 'pr') mergePr(id);
+      else if (t === 'nm') {
+        state.selectedItemId = id;
+        if (state.variant === 'B') state.drawerOpenB = true;
+        render();
+        setTimeout(() => document.getElementById('termReplyInput')?.focus(), 20);
+      } else {
+        showToast('Highlighted alert in dashboard');
+      }
+    });
+  });
+
+  const replyInput = document.getElementById('termReplyInput');
+  const replySend = document.getElementById('termReplySend');
+  if (replyInput && replySend) {
+    const send = () => {
+      const val = replyInput.value.trim();
+      if (!val) return;
+      resolveNeedsMe(replyInput.getAttribute('data-reply-id'), val);
+    };
+    replySend.addEventListener('click', send);
+    replyInput.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  }
+
+  const closeB = document.getElementById('closeDrawerB');
+  if (closeB) closeB.addEventListener('click', () => { state.drawerOpenB = false; render(); });
+  const backdropB = document.getElementById('drawerBackdropB');
+  if (backdropB) backdropB.addEventListener('click', e => { if (e.target === backdropB) { state.drawerOpenB = false; render(); } });
+
+  const search = document.getElementById('vcSearch');
+  if (search) {
+    search.addEventListener('input', e => {
+      state.cmdFilter = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const s2 = document.getElementById('vcSearch');
+      if (s2) { s2.focus(); s2.setSelectionRange(pos, pos); }
+    });
+  }
+}
+
+function cycleVariant(delta) {
+  const idx = VARIANTS.findIndex(v => v.key === state.variant);
+  const next = VARIANTS[(idx + delta + VARIANTS.length) % VARIANTS.length];
+  setVariant(next.key);
+}
+
+document.getElementById('prevVar').addEventListener('click', () => cycleVariant(-1));
+document.getElementById('nextVar').addEventListener('click', () => cycleVariant(1));
+document.getElementById('resetBtn').addEventListener('click', () => {
+  state.projects = createInitialProjects();
+  state.selectedItemId = null;
+  state.mergeConfirmId = null;
+  state.drawerOpenB = false;
+  state.cmdFilter = '';
+  showToast('Demo state reset');
+  render();
+});
+
+document.addEventListener('keydown', e => {
+  const tag = (document.activeElement?.tagName || '').toLowerCase();
+  const inInput = tag === 'input' || tag === 'textarea' || document.activeElement?.isContentEditable;
+  if (inInput) return;
+
+  if (e.key === 'ArrowLeft') { e.preventDefault(); cycleVariant(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); cycleVariant(1); }
+  else if (e.key === 'j' || e.key === 'k') {
+    const list = proj().needsMe;
+    if (!list.length) return;
+    const idx = list.findIndex(x => x.id === state.selectedItemId);
+    const next = list[(idx + (e.key === 'j' ? 1 : -1) + list.length) % list.length];
+    state.selectedItemId = next.id;
+    render();
+  } else if (e.key === 'r') {
+    const inp = document.getElementById('termReplyInput');
+    if (inp) { e.preventDefault(); inp.focus(); }
+  } else if (e.key === '/') {
+    const s = document.getElementById('vcSearch');
+    if (s) { e.preventDefault(); s.focus(); }
+  }
+});
+
+render();
+</script>
+</body>
+</html>
