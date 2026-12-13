@@ -150,12 +150,17 @@ export class CosAggregator {
   }
 
   ingestHookEvent(ev: HookEvent): void {
-    const cutoff = Date.now() - 6 * 60 * 60 * 1000;
+    const cutoff = Date.now() - 15 * 60 * 1000;
     this.hookEvents = this.hookEvents.filter((e) => {
       const ts = Date.parse(e.timestamp);
-      return Number.isFinite(ts) && ts >= cutoff;
+      if (!Number.isFinite(ts) || ts < cutoff) return false;
+      // A Stop hook clears any earlier pending permission/notification hooks for the same session
+      if (ev.event === 'Stop' && e.sessionId === ev.sessionId) return false;
+      return true;
     });
-    this.hookEvents.push(ev);
+    if (ev.event !== 'Stop') {
+      this.hookEvents.push(ev);
+    }
     if (this.hookEvents.length > 100) {
       this.hookEvents = this.hookEvents.slice(-100);
     }

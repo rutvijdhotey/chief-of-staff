@@ -22,6 +22,7 @@ export interface NeedsMeItem {
   tool: ToolKind;
   sessionId: string;
   sessionName: string;
+  sessionSummary?: string;
   ticket: string;
   title: string;
   age: string;
@@ -37,6 +38,7 @@ export interface AutoResolvedItem {
   tool: ToolKind;
   sessionId: string;
   sessionName: string;
+  sessionSummary?: string;
   ticket: string;
   title: string;
   reason: string;

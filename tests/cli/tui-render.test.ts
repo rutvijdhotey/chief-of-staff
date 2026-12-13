@@ -157,7 +157,7 @@ describe('tui-render', () => {
     expect(plain).toContain('feat/terminal-cockpit');
     expect(plain).toContain('[1/2]');
     expect(plain).toContain('NEXT 3 MOVES');
-    expect(plain).toContain('ALTITUDE');
+    expect(plain).toContain('PROGRESS');
     expect(plain).toContain('BURN & REWORK');
     expect(plain).toContain('NEEDS ME');
     expect(plain).toContain('ACTIVE AGENTS');
@@ -366,5 +366,29 @@ describe('tui-render', () => {
     expect(doneLine).toBeDefined();
     expect(doneLine).toContain('\x1b[2m');
     expect(doneLine).not.toContain('\x1b[33m');
+  });
+
+  it('displays conversation summary on NEEDS ME rows when present', () => {
+    const snap = makeSnapshot({
+      needsMe: [
+        {
+          id: 'nm-sum',
+          kind: 'Permission',
+          tool: 'claude',
+          sessionId: 's1',
+          sessionName: 'claude-c2fda56f',
+          sessionSummary: 'Wire Siri capture intent handler',
+          ticket: 'SIRI-01',
+          title: 'Bash',
+          age: '2m',
+          updatedAt: '2026-12-13T18:19:00.000Z',
+          quickReplies: ['Approve'],
+          logTail: [],
+        },
+      ],
+    });
+    const out = renderCockpit(snap, { width: 140, height: 34, noColor: true });
+    expect(out).toContain('Wire Siri capture intent handler');
+    expect(out).toContain('Bash');
   });
 });

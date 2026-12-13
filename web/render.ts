@@ -204,7 +204,10 @@ export function renderCockpitHtml(
             <td>${kindBadge(nm.kind)}</td>
             <td>${toolBadge(nm.tool)}</td>
             <td class="mono">${escapeHtml(nm.ticket)}</td>
-            <td><strong>${escapeHtml(nm.title)}</strong></td>
+            <td>
+              <strong>${escapeHtml(nm.title)}</strong>
+              ${nm.sessionSummary ? `<div class="dim" style="font-size:11px;margin-top:2px;">${escapeHtml(nm.sessionSummary)}</div>` : ''}
+            </td>
             <td class="dim">${escapeHtml(nm.age)}</td>
             <td><button class="btn btn-xs" data-dismiss="${escapeHtml(nm.id)}">Dismiss</button></td>
           </tr>`,
@@ -349,7 +352,7 @@ export function renderCockpitHtml(
           ${movesHtml}
         </div>
         <div>
-          <div class="section-title" style="margin-bottom:6px;">Project Altitude</div>
+          <div class="section-title" style="margin-bottom:6px;">Progress</div>
           ${phasesHtml}
           <div class="dim" style="font-size:10.5px;">Source: ${escapeHtml(snap.progress.sourceOfTruth)}</div>
         </div>

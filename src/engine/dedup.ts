@@ -255,32 +255,82 @@ export class DedupEngine {
     sessions: RawSession[];
     mergedPrs: MergedPrItem[];
     hookEvents: HookEvent[];
+    nowMs?: number;
   }): Promise<{ needsMe: NeedsMeItem[]; autoResolved: AutoResolvedItem[] }> {
     const cache = await this.loadCache();
     const needsMe: NeedsMeItem[] = [];
     const autoResolved: AutoResolvedItem[] = [];
     let cacheDirty = false;
+    const nowMs = input.nowMs ?? Date.now();
+    const HOOK_TTL_MS = 15 * 60 * 1000;
+    const SUPERSEDE_GRACE_MS = 5_000;
 
     const candidates: NeedsMeItem[] = [];
+    const sessionById = new Map(input.sessions.map((s) => [s.id, s]));
 
     // 1. Live Claude Code hook events
+    // Stop hooks act as a clear signal for earlier pending hooks on the same session
+    const latestStopBySession = new Map<string, number>();
     for (const ev of input.hookEvents) {
+      if (ev.event === 'Stop') {
+        const ts = Date.parse(ev.timestamp);
+        if (Number.isFinite(ts)) {
+          latestStopBySession.set(
+            ev.sessionId,
+            Math.max(latestStopBySession.get(ev.sessionId) ?? 0, ts),
+          );
+        }
+      }
+    }
+
+    const activeHookEvents: HookEvent[] = [];
+    const sessionsWithPermReq = new Set<string>();
+    for (const ev of input.hookEvents) {
+      if (ev.event === 'Stop') continue;
+      const evMs = Date.parse(ev.timestamp);
+      if (!Number.isFinite(evMs) || nowMs - evMs > HOOK_TTL_MS) continue;
+      const stopMs = latestStopBySession.get(ev.sessionId);
+      if (stopMs !== undefined && evMs <= stopMs) continue;
+      const session = sessionById.get(ev.sessionId);
+      if (session) {
+        const sessMs = Date.parse(session.updatedAt);
+        if (Number.isFinite(sessMs) && sessMs > evMs + SUPERSEDE_GRACE_MS) continue;
+      }
+      if (ev.event === 'PermissionRequest') {
+        sessionsWithPermReq.add(ev.sessionId);
+      }
+      activeHookEvents.push(ev);
+    }
+
+    for (const ev of activeHookEvents) {
+      // Deduplicate Notification permission banners when a live PermissionRequest already exists
+      if (
+        ev.event === 'Notification' &&
+        sessionsWithPermReq.has(ev.sessionId) &&
+        /permission/i.test(ev.message)
+      ) {
+        continue;
+      }
       const kind: NeedsMeKind =
         ev.event === 'PermissionRequest' ? 'Permission' : 'Decision';
       const title = ev.command ? `${ev.message}: ${ev.command}` : ev.message;
       const id = stableCandidateId('hook', ev.sessionId, title);
+      const session = sessionById.get(ev.sessionId);
+      const baseLog = session?.log.slice(-11) ?? [];
       candidates.push({
         id,
         kind,
         tool: ev.tool,
         sessionId: ev.sessionId,
-        sessionName: `${ev.tool}-${ev.sessionId.slice(0, 8)}`,
-        ticket: 'LIVE',
+        sessionName: session?.name ?? `${ev.tool}-${ev.sessionId.slice(0, 8)}`,
+        sessionSummary: session?.summary,
+        ticket: session?.ticket ?? 'LIVE',
         title,
         age: formatRelativeAge(ev.timestamp),
         updatedAt: ev.timestamp,
         quickReplies: buildQuickReplies(kind),
-        logTail: [`[hook:${ev.event}] ${title}`],
+        logTail: [...baseLog, `[hook:${ev.event}] ${title}`],
+        deepLink: session?.deepLink,
       });
     }
 
@@ -295,6 +345,7 @@ export class DedupEngine {
           tool: s.tool,
           sessionId: s.id,
           sessionName: s.name,
+          sessionSummary: s.summary,
           ticket: s.ticket ?? 'GENERAL',
           title: s.pendingQuestion,
           age: formatRelativeAge(s.updatedAt),
@@ -312,6 +363,7 @@ export class DedupEngine {
           tool: s.tool,
           sessionId: s.id,
           sessionName: s.name,
+          sessionSummary: s.summary,
           ticket: s.ticket ?? 'GENERAL',
           title,
           age: formatRelativeAge(s.updatedAt),
@@ -471,8 +523,11 @@ export function computeNextMoves(input: {
     (a, b) => priorityOrder[a.kind] - priorityOrder[b.kind],
   );
   if (sortedNm[0]) {
+    const labelTarget = sortedNm[0].sessionSummary
+      ? sortedNm[0].sessionSummary.slice(0, 36)
+      : sortedNm[0].sessionName;
     moves.push({
-      label: `Unblock ${sortedNm[0].sessionName}: ${sortedNm[0].title.slice(0, 64)}`,
+      label: `Unblock ${labelTarget}: ${sortedNm[0].title.slice(0, 64)}`,
       type: 'nm',
       id: sortedNm[0].id,
     });
@@ -499,8 +554,9 @@ export function computeNextMoves(input: {
   // Fill remaining slots up to 3 from extra Needs Me or open PRs
   for (const nm of sortedNm.slice(1)) {
     if (moves.length >= 3) break;
+    const labelTarget = nm.sessionSummary ? nm.sessionSummary.slice(0, 36) : nm.sessionName;
     moves.push({
-      label: `Reply to ${nm.sessionName}: ${nm.title.slice(0, 64)}`,
+      label: `Reply to ${labelTarget}: ${nm.title.slice(0, 64)}`,
       type: 'nm',
       id: nm.id,
     });

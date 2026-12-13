@@ -163,4 +163,110 @@ describe('dedup engine', () => {
     expect(r2.autoResolved).toHaveLength(1);
     expect(calls).toBe(2);
   });
+
+  it('drops Stop hooks, clears stale/superseded hooks, dedupes permission notifications, and attaches session summary', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-hooks-'));
+    const engine = new DedupEngine({ cachePath: join(dir, 'cache.json') });
+    const nowMs = Date.parse('2026-12-13T14:00:00Z');
+
+    const sessions = [
+      {
+        id: 'sess-live',
+        name: 'claude-sess-liv',
+        tool: 'claude' as const,
+        active: true,
+        editedFiles: [],
+        totalTokens: 1000,
+        failedToolRuns: 0,
+        ticket: 'SIRI-01',
+        summary: 'Wire Siri capture intent handler',
+        log: ['[claude] Running tests'],
+        parseWarnings: 0,
+        updatedAt: '2026-12-13T13:58:00Z', // 2m ago (matches hook)
+      },
+      {
+        id: 'sess-moved-on',
+        name: 'claude-sess-mov',
+        tool: 'claude' as const,
+        active: true,
+        editedFiles: [],
+        totalTokens: 1000,
+        failedToolRuns: 0,
+        summary: 'Already continued after approval',
+        log: [],
+        parseWarnings: 0,
+        updatedAt: '2026-12-13T13:59:30Z', // advanced 90s AFTER hook at 13:58:00
+      },
+      {
+        id: 'sess-stopped',
+        name: 'claude-sess-sto',
+        tool: 'claude' as const,
+        active: false,
+        editedFiles: [],
+        totalTokens: 1000,
+        failedToolRuns: 0,
+        summary: 'Completed turn cleanly',
+        log: [],
+        parseWarnings: 0,
+        updatedAt: '2026-12-13T13:55:00Z',
+      },
+    ];
+
+    const hookEvents = [
+      // 1. Live PermissionRequest + duplicate Notification -> should keep ONLY PermissionRequest, enriched with summary
+      {
+        event: 'PermissionRequest' as const,
+        tool: 'claude' as const,
+        sessionId: 'sess-live',
+        message: 'Bash',
+        timestamp: '2026-12-13T13:58:00Z',
+      },
+      {
+        event: 'Notification' as const,
+        tool: 'claude' as const,
+        sessionId: 'sess-live',
+        message: 'Claude needs your permission to use Bash',
+        timestamp: '2026-12-13T13:58:01Z',
+      },
+      // 2. PermissionRequest followed by Stop -> Stop clears it and never creates a Stop item
+      {
+        event: 'PermissionRequest' as const,
+        tool: 'claude' as const,
+        sessionId: 'sess-stopped',
+        message: 'Bash',
+        timestamp: '2026-12-13T13:54:00Z',
+      },
+      {
+        event: 'Stop' as const,
+        tool: 'claude' as const,
+        sessionId: 'sess-stopped',
+        message: 'Stop',
+        timestamp: '2026-12-13T13:55:00Z',
+      },
+      // 3. Hook superseded by newer session transcript -> auto-cleared
+      {
+        event: 'PermissionRequest' as const,
+        tool: 'claude' as const,
+        sessionId: 'sess-moved-on',
+        message: 'Bash',
+        timestamp: '2026-12-13T13:58:00Z',
+      },
+      // 4. Stale hook (>15m old) -> auto-cleared
+      {
+        event: 'PermissionRequest' as const,
+        tool: 'claude' as const,
+        sessionId: 'sess-old-orphan',
+        message: 'Bash',
+        timestamp: '2026-12-13T13:00:00Z',
+      },
+    ];
+
+    const res = await engine.evaluate({ sessions, mergedPrs: [], hookEvents, nowMs });
+    expect(res.needsMe).toHaveLength(1);
+    expect(res.needsMe[0].sessionId).toBe('sess-live');
+    expect(res.needsMe[0].kind).toBe('Permission');
+    expect(res.needsMe[0].title).toBe('Bash');
+    expect(res.needsMe[0].sessionSummary).toBe('Wire Siri capture intent handler');
+    expect(res.needsMe[0].ticket).toBe('SIRI-01');
+  });
 });

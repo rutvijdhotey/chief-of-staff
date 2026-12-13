@@ -237,8 +237,8 @@ function renderPulseLines(snap: ProjectSnapshot, width: number, p: Palette): str
   }
   lines.push('');
 
-  // Project Altitude
-  lines.push(sectionHeader('ALTITUDE', width, p));
+  // Progress
+  lines.push(sectionHeader('PROGRESS', width, p));
   const barWidth = Math.max(4, Math.min(18, width - 20));
   const bar = renderProgressBar(snap.progress.overallPct, barWidth, p);
   lines.push(
@@ -336,8 +336,11 @@ function renderMainLines(
           ? p.red(safeKind)
           : p.amber(safeKind);
       const age = p.dim(sanitizeTerminalText(item.age));
+      const convLabel = item.sessionSummary
+        ? sanitizeTerminalText(item.sessionSummary).slice(0, 42)
+        : sanitizeTerminalText(item.sessionName);
       lines.push(
-        ` [${toolTag}] ${kindTag} ${p.bold(sanitizeTerminalText(item.sessionName))} ${age} — ${sanitizeTerminalText(item.title)}`,
+        ` [${toolTag}] ${kindTag} ${p.bold(convLabel)} ${age} — ${sanitizeTerminalText(item.title)}`,
       );
     }
   }
