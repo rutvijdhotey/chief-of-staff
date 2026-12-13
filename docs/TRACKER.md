@@ -31,6 +31,7 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `
 | `docs/plans/d13-and-minors-tickets/README.md` | `main` (merged from `feat/d13-and-minors`) | Done (Tickets 01–04, 37/37 tests passing, security + adversarial reviews passed) | 4/4 Done |
 | `docs/plans/dogfood-polish-tickets/README.md` | `main` (merged from `feat/dogfood-polish`) | Done (Tickets 01–03, 42/42 tests passing, security + adversarial reviews fixed, browser verified) | 3/3 Done |
 | `docs/plans/terminal-cockpit-tickets/README.md` | `main` (merged from `feat/terminal-cockpit`, PR #2) | Done (Tickets 01–02, 58/58 tests passing, security + adversarial reviews fixed, live PTY verified) | 2/2 Done |
+| `docs/plans/docs-progress-tickets/README.md` | `feat/docs-progress` | In progress (Tickets 01–03 approved) | 0/3 Done |
 
 ## 6. Next actions
 
