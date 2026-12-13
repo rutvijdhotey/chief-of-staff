@@ -1,6 +1,6 @@
 # 03: Render plan/ticket progress & drift/blocked alerts in `cos open` and `cos watch`
 
-**Plan:** D15 (`docs-progress`) · **D-rows:** D15, D14 · **Status:** In progress
+**Plan:** D15 (`docs-progress`) · **D-rows:** D15, D14 · **Status:** Done (`7b5d39d`)
 **Blocked by:** 01, 02
 **Needs Rutvij:** No
 
@@ -13,7 +13,7 @@
 - `FR-PROG-01`, `FR-COS-02`, `NFR-PORT-01`, `NFR-PERF-01`
 
 ## Acceptance criteria
-- [ ] `cos open` renders per-plan progress bars, state badges, expandable ticket lists (preserving expanded state across SSE refresh), and `[DRIFT]`/`[BLOCKED]` alerts with all strings HTML-escaped.
-- [ ] `cos watch` renders compact per-plan progress lines in `ALTITUDE` and `[DRIFT]`/`[BLOCKED]` alerts in `ALERTS` with ANSI sanitization and clean truncation at narrow widths.
-- [ ] Tests: `tests/tui-render.test.ts` and web render tests verify plan/ticket progress and drift/blocked alert rendering.
-- [ ] Visual check: `cos open` inspected in `browser` subagent; `cos watch` verified in live output; `tsc` + `vite build` + full `vitest` suite green.
+- [x] `cos open` renders per-plan progress bars, state badges, expandable ticket lists (preserving expanded state across SSE refresh), and `[DRIFT]`/`[BLOCKED]` alerts with all strings HTML-escaped.
+- [x] `cos watch` renders compact per-plan progress lines in `ALTITUDE` and `[DRIFT]`/`[BLOCKED]` alerts in `ALERTS` with ANSI sanitization and clean truncation at narrow widths.
+- [x] Tests: `tests/tui-render.test.ts` and web render tests verify plan/ticket progress and drift/blocked alert rendering.
+- [x] Visual check: `cos open` inspected in `browser` subagent; `cos watch` verified in live output; `tsc` + `vite build` + full `vitest` suite green.

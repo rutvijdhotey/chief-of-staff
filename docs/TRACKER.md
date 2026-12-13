@@ -31,11 +31,11 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `
 | `docs/plans/d13-and-minors-tickets/README.md` | `main` (merged from `feat/d13-and-minors`) | Done (Tickets 01–04, 37/37 tests passing, security + adversarial reviews passed) | 4/4 Done |
 | `docs/plans/dogfood-polish-tickets/README.md` | `main` (merged from `feat/dogfood-polish`) | Done (Tickets 01–03, 42/42 tests passing, security + adversarial reviews fixed, browser verified) | 3/3 Done |
 | `docs/plans/terminal-cockpit-tickets/README.md` | `main` (merged from `feat/terminal-cockpit`, PR #2) | Done (Tickets 01–02, 58/58 tests passing, security + adversarial reviews fixed, live PTY verified) | 2/2 Done |
-| `docs/plans/docs-progress-tickets/README.md` | `feat/docs-progress` | In progress (Tickets 01–03 approved) | 0/3 Done |
+| `docs/plans/docs-progress-tickets/README.md` | `feat/docs-progress` | In review (Tickets 01–03 Done, 70/70 tests passing, security + adversarial reviews fixed, browser + live `cos watch` verified) | 3/3 Done |
 
 ## 6. Next actions
 
-- [ ] Approve and build D15 tickets (`feat/docs-progress`): native TypeScript parser for `docs/plans/*-tickets/README.md` progress, readiness, and drift/blocked alerts across `cos open` and `cos watch`.
+- [ ] Review and merge D15 PR (`feat/docs-progress` → `main`), pull `main` + rebuild (`tsc && vite build`), dogfood `cos watch` / `cos open` with the new Project Altitude ticket view, and pick the next slice (handoff: `docs/handoffs/2026-12-13-docs-progress-pr.md`).
 
 ## Changelog
 
@@ -50,3 +50,4 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `
 | 2026-12-13 | D14: Decided read-only live terminal cockpit (cos watch / cos tui) with zero new deps alongside interactive browser cockpit (cos open). |
 | 2026-12-13 | Implemented D14 Tickets 01–02 on `feat/terminal-cockpit` (`src/cli/tui-render.ts`, `src/cli/tui.ts`, `src/cli/index.ts`), fixed all 2 security + 6 adversarial review findings, verified 58/58 tests + live PTY `cos watch`, and opened PR #2. |
 | 2026-12-13 | D15: adopted native TS parser for docs.py ticket-table progress and drift/blocked alerts in cos open + cos watch. |
+| 2026-12-13 | Implemented D15 Tickets 01–03 on `feat/docs-progress` (`src/types.ts`, `src/collectors/tracker.ts`, `src/engine/aggregator.ts`, `src/engine/dedup.ts`, `web/render.ts`, `web/main.ts`, `web/styles.css`, `src/cli/tui-render.ts`), fixed all 6 security + 4 adversarial review findings, verified 70/70 tests + `cos open` browser UI + live `cos watch` output, and opened PR. |
