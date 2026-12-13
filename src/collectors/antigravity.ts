@@ -323,8 +323,7 @@ export function parseAntigravityTranscript(
     recentUserAnswers: recentUserAnswers.slice(-10),
     ticket: ticket ?? 'GENERAL',
     summary:
-      summary ||
-      latestFocus ||
+      (active ? latestFocus || summary : summary || latestFocus) ||
       (pendingQuestion ? pendingQuestion.slice(0, 80) : `Antigravity ${convId.slice(0, 8)}`),
     workType: inferWorkType(toolNames, Boolean(pendingQuestion)),
     progressPct:
