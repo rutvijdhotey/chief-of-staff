@@ -40,6 +40,10 @@ function pathWithinRepo(fp: string, normRepo: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
+function isSystemConfigPath(fp: string): boolean {
+  return /(?:^|\/)(?:\.gemini|\.claude)(?:\/|$)|^\/(?:tmp|private\/tmp)(?:\/|$)/.test(fp);
+}
+
 function safeTokens(val: unknown): number {
   return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : 0;
 }
@@ -87,7 +91,12 @@ export function parseAntigravityTranscript(
 ): RawSession | null {
   const normRepo = normalizeRepoPath(repoPath);
   const lines = content.split('\n');
-  let matchesRepo = false;
+  let editedInRepo = false;
+  let editedOtherRepo = false;
+  let readInRepo = false;
+  let readOtherRepo = false;
+  let sawFirstUserInput = false;
+  let firstUserInputMatchesRepo = false;
   let totalTokens = 0;
   let reworkTokens = 0;
   let failedToolRuns = 0;
@@ -156,8 +165,10 @@ export function parseAntigravityTranscript(
 
     if (fp) {
       const inRepo = pathWithinRepo(fp, normRepo);
-      if (inRepo) matchesRepo = true;
+      const isOtherRepo = isAbsolute(fp) && !inRepo && !isSystemConfigPath(fp);
       if (isEditTool(tc.name)) {
+        if (inRepo) editedInRepo = true;
+        else if (isOtherRepo) editedOtherRepo = true;
         if (!isAbsolute(fp) || inRepo) {
           const norm = normalizeFilePath(fp, normRepo);
           editedSet.add(norm);
@@ -168,6 +179,8 @@ export function parseAntigravityTranscript(
           log.push(`[tool] ${tc.name} ${norm}`);
         }
       } else {
+        if (inRepo) readInRepo = true;
+        else if (isOtherRepo) readOtherRepo = true;
         log.push(`[tool] ${tc.name}`);
       }
     }
@@ -192,10 +205,6 @@ export function parseAntigravityTranscript(
 
     const isSystemEntry =
       entry.type === 'SYSTEM_MESSAGE' || entry.source === 'SYSTEM_SDK';
-
-    if (!isSystemEntry && textReferencesRepo(trimmed, normRepo)) {
-      matchesRepo = true;
-    }
 
     const ts =
       typeof entry.timestamp === 'string'
@@ -245,6 +254,12 @@ export function parseAntigravityTranscript(
             : '';
       const userText = extractUserRequestText(rawUserText);
       if (userText) {
+        if (!sawFirstUserInput) {
+          sawFirstUserInput = true;
+          if (textReferencesRepo(userText, normRepo)) {
+            firstUserInputMatchesRepo = true;
+          }
+        }
         lastTurnRole = 'user';
         recentUserAnswers.push(userText.slice(0, 300));
         if (!summary) summary = firstSummaryLine(userText);
@@ -298,6 +313,16 @@ export function parseAntigravityTranscript(
       log.push(`[err] ${errText.slice(0, 140) || 'Tool error'}`);
     }
   }
+
+  const matchesRepo = editedInRepo
+    ? true
+    : editedOtherRepo
+      ? false
+      : readInRepo
+        ? true
+        : readOtherRepo
+          ? false
+          : firstUserInputMatchesRepo;
 
   if (!matchesRepo) return null;
 
@@ -427,12 +452,15 @@ export async function collectAntigravitySessions(
         readFile(transcriptPath, 'utf8'),
         stat(transcriptPath),
       ]);
+      const meta = metaMap.get(convId);
+      if (meta?.workspacePath && normalizeRepoPath(meta.workspacePath) !== normalizeRepoPath(repoPath)) {
+        continue;
+      }
       const parsed = parseAntigravityTranscript(content, convId, repoPath);
       if (!parsed) continue;
       if (parsed.updatedAt === new Date(0).toISOString()) {
         parsed.updatedAt = info.mtime.toISOString();
       }
-      const meta = metaMap.get(convId);
       if (meta) {
         if (meta.summary) parsed.summary = meta.summary;
         if (meta.updateTime && meta.updateTime > parsed.updatedAt) {

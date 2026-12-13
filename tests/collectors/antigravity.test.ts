@@ -325,4 +325,54 @@ describe('antigravity collector', () => {
     expect(session!.active).toBe(true);
     expect(session!.summary).toBe('Tightening collision window');
   });
+
+  it('never leaks a session into another repo mentioned in GENERIC stdout, model prose, or follow-up user text', () => {
+    const nowIso = new Date().toISOString();
+    const jsonl = [
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        created_at: nowIso,
+        content: '<USER_REQUEST>\nFix bug in chief-of-staff\n</USER_REQUEST>',
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: nowIso,
+        tool_calls: [
+          {
+            name: 'edit_file',
+            args: { Path: JSON.stringify('/Users/alice/chief-of-staff/src/engine/dedup.ts') },
+          },
+          {
+            name: 'read_file',
+            args: { Path: JSON.stringify('/Users/alice/.gemini/config/plugins/swe-workflow/skills/learn/SKILL.md') },
+          },
+        ],
+      }),
+      JSON.stringify({
+        type: 'GENERIC',
+        source: 'MODEL',
+        created_at: nowIso,
+        content: 'Command output:\n/Users/alice/Notebound/.claude/settings.json',
+      }),
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        created_at: nowIso,
+        content: '<USER_REQUEST>\nIs it conflicting with /Users/alice/Notebound?\n</USER_REQUEST>',
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: nowIso,
+        content: 'Checked /Users/alice/Notebound and confirmed no conflict.',
+      }),
+    ].join('\n');
+
+    // Must match chief-of-staff (where it actually edited files)
+    expect(parseAntigravityTranscript(jsonl, 'conv-cross', '/Users/alice/chief-of-staff')).not.toBeNull();
+    // Must NOT leak into Notebound (only mentioned in stdout, follow-up question, and prose)
+    expect(parseAntigravityTranscript(jsonl, 'conv-cross', '/Users/alice/Notebound')).toBeNull();
+  });
 });
