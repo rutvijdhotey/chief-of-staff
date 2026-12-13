@@ -274,4 +274,51 @@ describe('tui-render', () => {
       expect(closes).toBe(opens);
     }
   });
+
+  it('renders per-plan progress lines in ALTITUDE and Drift/Blocked alerts in ALERTS with sanitization', () => {
+    const snap = makeSnapshot({
+      alerts: [
+        {
+          id: 'drift-1',
+          kind: 'Drift',
+          severity: 'amber',
+          title: 'Auth #01 status drift',
+          detail: 'README says To do\x1b[31m, file says Done',
+        },
+        {
+          id: 'blocked-1',
+          kind: 'Blocked',
+          severity: 'amber',
+          title: 'Auth #02 blocked',
+          detail: 'Waiting on key',
+        },
+      ],
+      progress: {
+        overallPct: 50,
+        ticketsDone: 2,
+        ticketsTotal: 4,
+        sourceOfTruth: 'docs/plans/*-tickets',
+        phases: [
+          { name: 'Phase One', folder: 'p1-tickets', done: 2, total: 2, pct: 100, state: 'done' },
+          {
+            name: 'Phase Two\x1b[2J',
+            folder: 'p2-tickets',
+            done: 0,
+            total: 2,
+            pct: 0,
+            current: true,
+            state: 'next: 01',
+          },
+        ],
+      },
+    });
+    const out = renderCockpit(snap, { width: 120, height: 34, noColor: true });
+    expect(out).not.toContain('\x1b');
+    expect(out).toContain('Phase One');
+    expect(out).toContain('2/2');
+    expect(out).toContain('Phase Two');
+    expect(out).toContain('next: 01');
+    expect(out).toContain('[DRIFT]');
+    expect(out).toContain('[BLOCKED]');
+  });
 });

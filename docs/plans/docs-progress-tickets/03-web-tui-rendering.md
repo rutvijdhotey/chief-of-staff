@@ -1,6 +1,6 @@
 # 03: Render plan/ticket progress & drift/blocked alerts in `cos open` and `cos watch`
 
-**Plan:** D15 (`docs-progress`) · **D-rows:** D15, D14 · **Status:** To do
+**Plan:** D15 (`docs-progress`) · **D-rows:** D15, D14 · **Status:** In progress
 **Blocked by:** 01, 02
 **Needs Rutvij:** No
 

@@ -136,8 +136,14 @@ function computePlanState(tickets: ParsedTicketRow[], doneNums: Set<number>): st
   }
   const active = tickets.filter((t) => t.state === 'in progress' || t.state === 'in review').length;
   const blocked = tickets.filter((t) => t.state === 'blocked').length;
-  if (active > 0 || blocked > 0) {
+  if (active > 0 && blocked > 0) {
     return `${active} in progress · ${blocked} blocked`;
+  }
+  if (active > 0) {
+    return `${active} in progress`;
+  }
+  if (blocked > 0) {
+    return `${blocked} blocked`;
   }
   const readyNums = tickets
     .filter((t) => t.state === 'to do' && isTicketReady(t, doneNums))
