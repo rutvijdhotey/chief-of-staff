@@ -2,12 +2,12 @@
 
 ## 1. Current phase
 
-**Phase:** v1 + D13 Live & Dogfooded on `main` (Post-Dogfood Polish)
-**Next free IDs:** Decision `D15`, Idea `F6`
+**Phase:** v1 + D13/D14 Live on `main` · Building D15 (`feat/docs-progress`)
+**Next free IDs:** Decision `D16`, Idea `F6`
 
 ## 2. Documents
 
-- `docs/ARCHITECTURE.md` — architecture decisions (`D1`–`D14`) and system overview
+- `docs/ARCHITECTURE.md` — architecture decisions (`D1`–`D15`) and system overview
 - `docs/REQUIREMENTS.md` — functional (`FR-*`) and non-functional (`NFR-*`) requirements
 - `docs/FUTURE-IDEAS.md` — parked out-of-scope ideas (`F1`–`F5`)
 - `docs/specs/2026-12-12-chief-of-staff-dashboard-design.md` — approved full design spec
@@ -21,7 +21,7 @@ None.
 
 ## 4. Decided
 
-Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14. See `docs/ARCHITECTURE.md` §1 for full details.
+Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `docs/ARCHITECTURE.md` §1 for full details.
 
 ## 5. Plans
 
@@ -30,11 +30,11 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14. See `docs/
 | `docs/plans/2026-12-12-chief-of-staff-dashboard.md` | `main` (merged from `build/cos-v1`) | Done (Tasks 1–8, browser verified, security + adversarial reviews fixed) | Executed inline (`executing-plans`) |
 | `docs/plans/d13-and-minors-tickets/README.md` | `main` (merged from `feat/d13-and-minors`) | Done (Tickets 01–04, 37/37 tests passing, security + adversarial reviews passed) | 4/4 Done |
 | `docs/plans/dogfood-polish-tickets/README.md` | `main` (merged from `feat/dogfood-polish`) | Done (Tickets 01–03, 42/42 tests passing, security + adversarial reviews fixed, browser verified) | 3/3 Done |
-| `docs/plans/terminal-cockpit-tickets/README.md` | `feat/terminal-cockpit` | In review (PR #2 — Tickets 01–02 Done, 58/58 tests passing, security + adversarial reviews fixed, live PTY verified) | 2/2 Done |
+| `docs/plans/terminal-cockpit-tickets/README.md` | `main` (merged from `feat/terminal-cockpit`, PR #2) | Done (Tickets 01–02, 58/58 tests passing, security + adversarial reviews fixed, live PTY verified) | 2/2 Done |
 
 ## 6. Next actions
 
-- [ ] Dogfood `cos watch` / `cos tui` side-by-side with `cos open`, merge PR #2 (`feat/terminal-cockpit` → `main`, https://github.com/rutvijdhotey/chief-of-staff/pull/2), pull `main` + rebuild (`tsc && vite build`), and pick next slice (handoff: `docs/handoffs/2026-12-13-terminal-cockpit-pr.md`).
+- [ ] Approve and build D15 tickets (`feat/docs-progress`): native TypeScript parser for `docs/plans/*-tickets/README.md` progress, readiness, and drift/blocked alerts across `cos open` and `cos watch`.
 
 ## Changelog
 
@@ -48,3 +48,4 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14. See `docs/
 | 2026-12-13 | Merged `feat/dogfood-polish` into `main`, rebuilt `/opt/homebrew/bin/cos` (42/42 tests passing), created private GitHub remote `rutvijdhotey/chief-of-staff` (`origin/main`), and opened `fix/narrow-table-wrap` to prevent narrow-viewport Active Agents table overflow (`web/styles.css`). |
 | 2026-12-13 | D14: Decided read-only live terminal cockpit (cos watch / cos tui) with zero new deps alongside interactive browser cockpit (cos open). |
 | 2026-12-13 | Implemented D14 Tickets 01–02 on `feat/terminal-cockpit` (`src/cli/tui-render.ts`, `src/cli/tui.ts`, `src/cli/index.ts`), fixed all 2 security + 6 adversarial review findings, verified 58/58 tests + live PTY `cos watch`, and opened PR #2. |
+| 2026-12-13 | D15: adopted native TS parser for docs.py ticket-table progress and drift/blocked alerts in cos open + cos watch. |
