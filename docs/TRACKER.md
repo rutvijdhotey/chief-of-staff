@@ -29,13 +29,13 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13. See `docs/ARCHI
 |---|---|---|---|
 | `docs/plans/2026-12-12-chief-of-staff-dashboard.md` | `main` (merged from `build/cos-v1`) | Done (Tasks 1–8, browser verified, security + adversarial reviews fixed) | Executed inline (`executing-plans`) |
 | `docs/plans/d13-and-minors-tickets/README.md` | `main` (merged from `feat/d13-and-minors`) | Done (Tickets 01–04, 37/37 tests passing, security + adversarial reviews passed) | 4/4 Done |
-| `docs/plans/dogfood-polish-tickets/README.md` | `feat/dogfood-polish` | Done (Tickets 01–03, 42/42 tests passing, security + adversarial reviews fixed, browser verified) | 3/3 Done |
+| `docs/plans/dogfood-polish-tickets/README.md` | `main` (merged from `feat/dogfood-polish`) | Done (Tickets 01–03, 42/42 tests passing, security + adversarial reviews fixed, browser verified) | 3/3 Done |
 
 ## 6. Next actions
 
-- [ ] Review & merge `feat/dogfood-polish` into `main` (handoff: `docs/handoffs/2026-12-13-merge-dogfood-polish-and-remote.md`).
-- [ ] Optional: configure private GitHub remote (`gh repo create`) to test live 24h PR Command & `ghMilestones` end-to-end.
-- [ ] Optional UI polish: prevent horizontal overflow in Active Agents table on narrow (~790px) viewports when paths/summaries are long (`web/styles.css`).
+- [x] Review & merge `feat/dogfood-polish` into `main` (handoff: `docs/handoffs/2026-12-13-merge-dogfood-polish-and-remote.md`).
+- [x] Configure private GitHub remote (`rutvijdhotey/chief-of-staff`) to test live 24h PR Command & `ghMilestones` end-to-end.
+- [ ] Review & merge PR for narrow-viewport Active Agents table word-wrap polish (`fix/narrow-table-wrap`).
 
 ## Changelog
 
@@ -46,3 +46,4 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13. See `docs/ARCHI
 | 2026-12-12 | D13: multi-repo registration via authenticated `POST /api/projects` + `~/.cos-dash/projects.json`. |
 | 2026-12-12 | Merged `build/cos-v1` and `feat/d13-and-minors` (Tickets 01–04: D13 registry + `/api/projects`, `ghMilestones` + Antigravity brain watcher, shared collector helpers, `/cos` Claude Code slash command) into `main` (37/37 tests, security + adversarial reviews passed); linked `/opt/homebrew/bin/cos`, ran `cos init`, and browser-dogfooded multi-repo switching (`Harness` ↔ `chief-of-staff`). |
 | 2026-12-13 | Completed Post-Dogfood Polish Tickets 01–03 on `feat/dogfood-polish`: parsed real Antigravity `transcript.jsonl` schema (`USER_INPUT`, `PLANNER_RESPONSE`, `tool_calls`, `update_focus`, `update_steps`, retry `reworkTokens`) and fixed all 3 security + 7 adversarial review findings; synced `?repo=` via `history.replaceState`; compacted empty docked reply pane to 40px (42/42 tests passing, `tsc` + `vite build` clean, live browser verified at `http://127.0.0.1:4848`). |
+| 2026-12-13 | Merged `feat/dogfood-polish` into `main`, rebuilt `/opt/homebrew/bin/cos` (42/42 tests passing), created private GitHub remote `rutvijdhotey/chief-of-staff` (`origin/main`), and opened `fix/narrow-table-wrap` to prevent narrow-viewport Active Agents table overflow (`web/styles.css`). |
