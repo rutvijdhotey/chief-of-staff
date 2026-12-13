@@ -2,7 +2,11 @@ import { describe, it, expect } from 'vitest';
 import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installClaudeConfig, installMcpConfig } from '../../src/cli/init.js';
+import {
+  installClaudeConfig,
+  installClaudeSlashCommand,
+  installMcpConfig,
+} from '../../src/cli/init.js';
 
 describe('cos init installer', () => {
   it('merges PermissionRequest, Notification, Stop hooks idempotently without clobbering existing hooks', async () => {
@@ -63,5 +67,21 @@ describe('cos init installer', () => {
     await expect(
       installClaudeConfig(settingsPath, 'http://127.0.0.1:4848/api/hooks/event', 'cos;echo pwn'),
     ).rejects.toThrow();
+  });
+
+  it('installs ~/.claude/commands/cos.md idempotently and rejects unsafe cosBin', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-cmd-init-'));
+    const cmdPath = join(dir, 'commands', 'cos.md');
+
+    await installClaudeSlashCommand(cmdPath, '/usr/local/bin/cos');
+    const first = await readFile(cmdPath, 'utf8');
+    await installClaudeSlashCommand(cmdPath, '/usr/local/bin/cos');
+    const second = await readFile(cmdPath, 'utf8');
+
+    expect(first).toBe(second);
+    expect(first).toContain('cos_get_brief');
+    expect(first).toContain('/usr/local/bin/cos open');
+
+    await expect(installClaudeSlashCommand(cmdPath, 'cos;rm -rf /')).rejects.toThrow();
   });
 });

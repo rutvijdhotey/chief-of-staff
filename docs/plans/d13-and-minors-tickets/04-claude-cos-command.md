@@ -1,6 +1,6 @@
 # 04: Idempotent /cos Claude Code slash command in cos init
 
-**Plan:** `FR-CLI-01` (`docs/REQUIREMENTS.md`) · **D-rows:** D10, D11 · **Status:** To do
+**Plan:** `FR-CLI-01` (`docs/REQUIREMENTS.md`) · **D-rows:** D10, D11 · **Status:** Done
 **Blocked by:** None
 **Needs Rutvij:** No
 
@@ -9,7 +9,7 @@
 - Invoke `installClaudeSlashCommand` from `cos init` in `src/cli/index.ts` and report the installed path.
 
 ## Acceptance criteria
-- [ ] `cos init` creates/updates `~/.claude/commands/cos.md` idempotently without clobbering unrelated files.
-- [ ] Unsafe `cosBin` values are rejected by `SAFE_BIN_RE`.
-- [ ] Tests: `tests/cli/init.test.ts` covers creation, idempotency, and unsafe-binary rejection.
-- [ ] `security-reviewer` subagent run on the final branch diff.
+- [x] `cos init` creates/updates `~/.claude/commands/cos.md` idempotently without clobbering unrelated files.
+- [x] Unsafe `cosBin` values are rejected by `SAFE_BIN_RE`.
+- [x] Tests: `tests/cli/init.test.ts` covers creation, idempotency, and unsafe-binary rejection.
+- [x] `security-reviewer` subagent run on the final branch diff.

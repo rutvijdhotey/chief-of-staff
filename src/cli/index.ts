@@ -13,7 +13,7 @@ import {
 } from '../engine/registry.js';
 import { startCosServer } from '../server/http.js';
 import { runCosMcpServer } from '../mcp/server.js';
-import { installClaudeConfig, installMcpConfig } from './init.js';
+import { installClaudeConfig, installClaudeSlashCommand, installMcpConfig } from './init.js';
 
 const execFileAsync = promisify(execFile);
 const DAEMON_DIR = join(homedir(), '.cos-dash');
@@ -328,12 +328,14 @@ async function main(): Promise<void> {
     case 'init': {
       const claudeSettings = join(homedir(), '.claude', 'settings.json');
       const claudeMcp = join(homedir(), '.claude', 'mcp.json');
+      const claudeCmd = join(homedir(), '.claude', 'commands', 'cos.md');
       const agyMcp = join(homedir(), '.gemini', 'antigravity', 'mcp_config.json');
       await installClaudeConfig(claudeSettings, 'http://127.0.0.1:4848/api/hooks/event');
       await installMcpConfig(claudeMcp);
       await installMcpConfig(agyMcp);
+      await installClaudeSlashCommand(claudeCmd);
       console.log(
-        `Installed Chief of Staff hooks in ${claudeSettings} and MCP server in ${claudeMcp} & ${agyMcp}`,
+        `Installed Chief of Staff hooks in ${claudeSettings}, /cos command in ${claudeCmd}, and MCP server in ${claudeMcp} & ${agyMcp}`,
       );
       break;
     }

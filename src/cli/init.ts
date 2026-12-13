@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 const COS_HOOK_MARKER = '# cos-hook';
@@ -126,4 +126,41 @@ export async function installMcpConfig(
 
   cfg.mcpServers = servers;
   await atomicWriteJson(mcpPath, cfg);
+}
+
+export async function installClaudeSlashCommand(
+  commandPath: string,
+  cosBin = 'cos',
+): Promise<void> {
+  if (!SAFE_BIN_RE.test(cosBin)) {
+    throw new Error(`Refusing unsafe cos binary path: ${cosBin}`);
+  }
+  const content = [
+    '---',
+    'description: Show Chief of Staff executive brief or open the live cockpit',
+    '---',
+    '',
+    `Run the \`cos_get_brief\` MCP tool for the current repository (or run \`${cosBin} brief\` if the MCP server is unavailable) and present the 30-second executive brief: Needs Me queue, open PRs, 24h burn/rework, and Next 3 Moves.`,
+    '',
+    `If the user passed \`open\` (e.g. \`/cos open\`), run \`${cosBin} open\` to launch the live Chief of Staff cockpit in the browser.`,
+    '',
+  ].join('\n');
+
+  await mkdir(dirname(commandPath), { recursive: true });
+  let mode = 0o600;
+  try {
+    const existing = await stat(commandPath);
+    mode = existing.mode & 0o777;
+  } catch {
+    // New file defaults to 0o600
+  }
+  const tmpPath = `${commandPath}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    await writeFile(tmpPath, content, { encoding: 'utf8', mode });
+    await chmod(tmpPath, mode);
+    await rename(tmpPath, commandPath);
+  } catch (err) {
+    await rm(tmpPath, { force: true }).catch(() => {});
+    throw err;
+  }
 }
