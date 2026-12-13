@@ -1,6 +1,6 @@
 # 01: Native `docs/plans/*-tickets/README.md` & roadmap parser + drift/blocked detector
 
-**Plan:** D15 (`docs-progress`) · **D-rows:** D15, D7 · **Status:** To do
+**Plan:** D15 (`docs-progress`) · **D-rows:** D15, D7 · **Status:** In progress
 **Blocked by:** None
 **Needs Rutvij:** No
 
