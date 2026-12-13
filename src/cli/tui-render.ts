@@ -344,11 +344,20 @@ function renderMainLines(
   lines.push('');
 
   // Active Agents
-  lines.push(sectionHeader(`ACTIVE AGENTS (${snap.agents.length})`, width, p));
+  const activeAgentCount = snap.agents.filter((ag) => ag.active).length;
+  lines.push(sectionHeader(`ACTIVE AGENTS (${activeAgentCount})`, width, p));
   if (snap.agents.length === 0) {
     lines.push(p.dim(' No active agents'));
   } else {
     for (const ag of snap.agents.slice(0, 6)) {
+      const safeName = sanitizeTerminalText(ag.name);
+      const safeSummary = sanitizeTerminalText(ag.summary);
+      const safeFile = ag.file ? ` (${sanitizeTerminalText(ag.file)})` : '';
+      if (!ag.active) {
+        const plainTool = ag.tool === 'claude' ? 'CLD' : 'AGY';
+        lines.push(p.dim(` [${plainTool}] ${safeName} Done — ${safeSummary}${safeFile}`));
+        continue;
+      }
       const toolTag = ag.tool === 'claude' ? p.magenta('CLD') : p.cyan('AGY');
       const safeWorkType = sanitizeTerminalText(ag.workType);
       const wt =
@@ -359,9 +368,9 @@ function renderMainLines(
             : p.amber(safeWorkType);
       const colFlag = ag.collision ? p.red(' [COLLISION]') : '';
       const pct = p.dim(`${Math.round(ag.progressPct)}%`);
-      const filePart = ag.file ? p.dim(` (${sanitizeTerminalText(ag.file)})`) : '';
+      const filePart = safeFile ? p.dim(safeFile) : '';
       lines.push(
-        ` [${toolTag}] ${p.bold(sanitizeTerminalText(ag.name))} ${wt} ${pct}${colFlag} — ${sanitizeTerminalText(ag.summary)}${filePart}`,
+        ` [${toolTag}] ${p.bold(safeName)} ${wt} ${pct}${colFlag} — ${safeSummary}${filePart}`,
       );
     }
   }

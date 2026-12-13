@@ -75,6 +75,7 @@ export interface AgentTask {
   summary: string;
   file: string;
   collision: boolean;
+  active: boolean;
   workType: WorkType;
   progressPct: number;
   updatedAt: string;
@@ -166,6 +167,7 @@ export interface RawSession {
   active: boolean;
   editedFiles: string[];
   fileEditCounts?: Record<string, number>;
+  fileLastEditedAt?: Record<string, number>;
   totalTokens: number;
   reworkTokens?: number;
   failedToolRuns: number;

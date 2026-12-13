@@ -41,6 +41,89 @@ describe('rework & collision engine', () => {
     expect(agents.every((a) => a.collision)).toBe(true);
   });
 
+  it('ignores non-overlapping historical file edits across active sessions and excludes inactive sessions from collision badges', () => {
+    const nowMs = Date.parse('2026-12-13T12:00:00Z');
+    const oldEditMs = nowMs - 25 * 60 * 1000; // 25m ago (outside 10m window)
+    const recentEditMs1 = nowMs - 3 * 60 * 1000; // 3m ago
+    const recentEditMs2 = nowMs - 1 * 60 * 1000; // 1m ago
+
+    const sequentialOld = {
+      id: 'old-active',
+      name: 'agy-old',
+      tool: 'agy' as const,
+      active: true,
+      editedFiles: ['docs/TRACKER.md', 'web/styles.css'],
+      fileLastEditedAt: {
+        'docs/TRACKER.md': oldEditMs,
+        'web/styles.css': recentEditMs1,
+      },
+      totalTokens: 5000,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: new Date(nowMs - 2 * 60 * 1000).toISOString(),
+    };
+    const currentActive = {
+      id: 'new-active',
+      name: 'agy-new',
+      tool: 'agy' as const,
+      active: true,
+      editedFiles: ['docs/TRACKER.md', 'web/styles.css'],
+      fileLastEditedAt: {
+        'docs/TRACKER.md': recentEditMs2,
+        'web/styles.css': recentEditMs2,
+      },
+      totalTokens: 5000,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: new Date(nowMs - 1 * 60 * 1000).toISOString(),
+    };
+    const historicalInactive = {
+      id: 'hist-inactive',
+      name: 'agy-hist',
+      tool: 'agy' as const,
+      active: false,
+      editedFiles: ['web/styles.css'],
+      fileLastEditedAt: {
+        'web/styles.css': nowMs - 6 * 60 * 60 * 1000,
+      },
+      totalTokens: 5000,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: new Date(nowMs - 6 * 60 * 60 * 1000).toISOString(),
+    };
+
+    const { alerts, collidingFiles, collidingSessionIds } = detectCollisions(
+      [sequentialOld, currentActive, historicalInactive],
+      { nowMs },
+    );
+
+    // docs/TRACKER.md was only edited recently by currentActive -> NOT a collision
+    expect(collidingFiles.has('docs/TRACKER.md')).toBe(false);
+    // web/styles.css was edited by both active sessions within 10m -> real collision
+    expect(collidingFiles.has('web/styles.css')).toBe(true);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].title).toBe('File collision on web/styles.css');
+    expect(collidingSessionIds.has('old-active')).toBe(true);
+    expect(collidingSessionIds.has('new-active')).toBe(true);
+    expect(collidingSessionIds.has('hist-inactive')).toBe(false);
+
+    const agents = buildAgentTasks(
+      [sequentialOld, currentActive, historicalInactive],
+      collidingFiles,
+      collidingSessionIds,
+    );
+    expect(agents.find((a) => a.id === 'old-active')?.collision).toBe(true);
+    expect(agents.find((a) => a.id === 'new-active')?.collision).toBe(true);
+    expect(agents.find((a) => a.id === 'hist-inactive')?.collision).toBe(false);
+    expect(agents.find((a) => a.id === 'old-active')?.active).toBe(true);
+    expect(agents.find((a) => a.id === 'hist-inactive')?.active).toBe(false);
+    // Active agents are sorted ahead of inactive ones
+    expect(agents[2].id).toBe('hist-inactive');
+  });
+
   it('flags thrash callout and lowers efficiencyPct when a session has >=3 failed tool runs', () => {
     const s = {
       id: 'a',

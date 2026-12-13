@@ -36,6 +36,7 @@ describe('claude collector', () => {
     expect(session.tool).toBe('claude');
     expect(session.totalTokens).toBe(2500);
     expect(session.editedFiles).toContain('src/auth/refresh.ts');
+    expect(session.fileLastEditedAt?.['src/auth/refresh.ts']).toBe(Date.parse('2026-12-12T10:00:00Z'));
     expect(session.failedToolRuns).toBe(1);
     expect(session.pendingQuestion).toContain('silent mutex retry');
   });

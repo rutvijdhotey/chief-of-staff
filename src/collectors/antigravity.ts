@@ -104,11 +104,12 @@ export function parseAntigravityTranscript(
 
   const editedSet = new Set<string>();
   const fileEditCounts: Record<string, number> = Object.create(null);
+  const fileLastEditedAt: Record<string, number> = Object.create(null);
   const recentUserAnswers: string[] = [];
   const toolNames: string[] = [];
   const log: string[] = [];
 
-  const processToolCall = (rawTc: unknown): void => {
+  const processToolCall = (rawTc: unknown, lineTsMs: number): void => {
     if (!rawTc || typeof rawTc !== 'object' || Array.isArray(rawTc)) return;
     const tc = rawTc as Record<string, unknown>;
     if (typeof tc.name !== 'string') return;
@@ -161,6 +162,9 @@ export function parseAntigravityTranscript(
           const norm = normalizeFilePath(fp, normRepo);
           editedSet.add(norm);
           fileEditCounts[norm] = (fileEditCounts[norm] ?? 0) + 1;
+          if (lineTsMs > 0) {
+            fileLastEditedAt[norm] = Math.max(fileLastEditedAt[norm] ?? 0, lineTsMs);
+          }
           log.push(`[tool] ${tc.name} ${norm}`);
         }
       } else {
@@ -199,11 +203,15 @@ export function parseAntigravityTranscript(
         : typeof entry.created_at === 'string'
           ? entry.created_at
           : undefined;
+    let lineTsMs = updatedAtMs;
     if (ts) {
       const tsMs = Date.parse(ts);
-      if (Number.isFinite(tsMs) && tsMs > updatedAtMs) {
-        updatedAtMs = tsMs;
-        updatedAt = ts;
+      if (Number.isFinite(tsMs)) {
+        lineTsMs = tsMs;
+        if (tsMs > updatedAtMs) {
+          updatedAtMs = tsMs;
+          updatedAt = ts;
+        }
       }
     }
 
@@ -265,11 +273,11 @@ export function parseAntigravityTranscript(
       }
       const singleToolCall = entry.toolCall ?? entry.tool_call;
       if (singleToolCall) {
-        processToolCall(singleToolCall);
+        processToolCall(singleToolCall, lineTsMs);
       }
       if (Array.isArray(entry.tool_calls)) {
         for (const tc of entry.tool_calls) {
-          processToolCall(tc);
+          processToolCall(tc, lineTsMs);
         }
       }
     } else if (!isErrorEntry && !isSystemEntry) {
@@ -307,6 +315,7 @@ export function parseAntigravityTranscript(
     active,
     editedFiles: [...editedSet],
     fileEditCounts,
+    fileLastEditedAt,
     totalTokens,
     reworkTokens,
     failedToolRuns,
@@ -314,8 +323,7 @@ export function parseAntigravityTranscript(
     recentUserAnswers: recentUserAnswers.slice(-10),
     ticket: ticket ?? 'GENERAL',
     summary:
-      summary ||
-      latestFocus ||
+      (active ? latestFocus || summary : summary || latestFocus) ||
       (pendingQuestion ? pendingQuestion.slice(0, 80) : `Antigravity ${convId.slice(0, 8)}`),
     workType: inferWorkType(toolNames, Boolean(pendingQuestion)),
     progressPct:
@@ -430,8 +438,8 @@ export async function collectAntigravitySessions(
         if (meta.updateTime && meta.updateTime > parsed.updatedAt) {
           parsed.updatedAt = meta.updateTime;
         }
-        if (meta.runState === 'RUN_STATE_RUNNING') {
-          parsed.active = true;
+        if (meta.runState) {
+          parsed.active = meta.runState === 'RUN_STATE_RUNNING';
         }
       }
       parsed.filePath = transcriptPath;

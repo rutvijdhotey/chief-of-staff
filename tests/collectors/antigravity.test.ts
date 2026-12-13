@@ -259,4 +259,70 @@ describe('antigravity collector', () => {
 
     expect(parseAntigravityTranscript(jsonl, 'conv-traversal', '/Users/alice/my-app')).toBeNull();
   });
+
+  it('records per-file fileLastEditedAt timestamps from edit tool calls', () => {
+    const t1 = '2026-12-13T11:00:00Z';
+    const t2 = '2026-12-13T11:20:00Z';
+    const jsonl = [
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: t1,
+        tool_calls: [
+          {
+            name: 'edit_file',
+            args: { Path: JSON.stringify('/Users/alice/my-app/docs/TRACKER.md') },
+          },
+        ],
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: t2,
+        tool_calls: [
+          {
+            name: 'write_file',
+            args: { Path: JSON.stringify('/Users/alice/my-app/web/styles.css') },
+          },
+        ],
+      }),
+    ].join('\n');
+
+    const session = parseAntigravityTranscript(jsonl, 'conv-ts', '/Users/alice/my-app');
+    expect(session).not.toBeNull();
+    expect(session!.fileLastEditedAt?.['docs/TRACKER.md']).toBe(Date.parse(t1));
+    expect(session!.fileLastEditedAt?.['web/styles.css']).toBe(Date.parse(t2));
+  });
+
+  it('prefers latest update_focus over initial prompt summary while session is active', () => {
+    const nowIso = new Date().toISOString();
+    const jsonl = [
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        created_at: nowIso,
+        content: '<USER_REQUEST>\nMerge PR #3 and pick next slice\n</USER_REQUEST>',
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: nowIso,
+        tool_calls: [
+          {
+            name: 'update_focus',
+            args: { focus: '"Tightening collision window"' },
+          },
+          {
+            name: 'edit_file',
+            args: { Path: JSON.stringify('/Users/alice/my-app/src/engine/rework.ts') },
+          },
+        ],
+      }),
+    ].join('\n');
+
+    const session = parseAntigravityTranscript(jsonl, 'conv-live-focus', '/Users/alice/my-app');
+    expect(session).not.toBeNull();
+    expect(session!.active).toBe(true);
+    expect(session!.summary).toBe('Tightening collision window');
+  });
 });

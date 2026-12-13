@@ -27,7 +27,8 @@ export function parseClaudeJsonl(
   let summary: string | undefined;
 
   const editedSet = new Set<string>();
-  const fileEditCounts: Record<string, number> = {};
+  const fileEditCounts: Record<string, number> = Object.create(null);
+  const fileLastEditedAt: Record<string, number> = Object.create(null);
   const recentUserAnswers: string[] = [];
   const toolNames: string[] = [];
   const log: string[] = [];
@@ -50,8 +51,15 @@ export function parseClaudeJsonl(
       continue;
     }
 
-    if (typeof entry.timestamp === 'string' && entry.timestamp > updatedAt) {
-      updatedAt = entry.timestamp;
+    let lineTsMs = 0;
+    if (typeof entry.timestamp === 'string') {
+      const parsedMs = Date.parse(entry.timestamp);
+      if (Number.isFinite(parsedMs) && parsedMs > 0) {
+        lineTsMs = parsedMs;
+      }
+      if (entry.timestamp > updatedAt) {
+        updatedAt = entry.timestamp;
+      }
     }
 
     const type = typeof entry.type === 'string' ? entry.type : '';
@@ -91,6 +99,9 @@ export function parseClaudeJsonl(
             const norm = normalizeFilePath(fp, repoPath);
             editedSet.add(norm);
             fileEditCounts[norm] = (fileEditCounts[norm] ?? 0) + 1;
+            if (lineTsMs > 0) {
+              fileLastEditedAt[norm] = Math.max(fileLastEditedAt[norm] ?? 0, lineTsMs);
+            }
             log.push(`[tool] ${block.name} ${norm}`);
           } else {
             log.push(`[tool] ${block.name}`);
@@ -150,6 +161,7 @@ export function parseClaudeJsonl(
     active,
     editedFiles: [...editedSet],
     fileEditCounts,
+    fileLastEditedAt,
     totalTokens,
     reworkTokens,
     failedToolRuns,

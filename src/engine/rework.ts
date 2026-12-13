@@ -20,15 +20,31 @@ function formatUsd(n: number): string {
   return `$${n.toFixed(2)}`;
 }
 
-export function detectCollisions(sessions: RawSession[]): {
+const DEFAULT_COLLISION_WINDOW_MS = 10 * 60 * 1000;
+
+export function detectCollisions(
+  sessions: RawSession[],
+  opts: { nowMs?: number; windowMs?: number } = {},
+): {
   alerts: AlertItem[];
   collidingFiles: Set<string>;
+  collidingSessionIds: Set<string>;
 } {
+  const nowMs = opts.nowMs ?? Date.now();
+  const windowMs = opts.windowMs ?? DEFAULT_COLLISION_WINDOW_MS;
   const activeSessions = sessions.filter((s) => s.active);
   const fileOwners = new Map<string, RawSession[]>();
 
   for (const session of activeSessions) {
+    const fallbackMs = Date.parse(session.updatedAt);
     for (const file of session.editedFiles) {
+      const hasFileTs =
+        session.fileLastEditedAt != null &&
+        Object.prototype.hasOwnProperty.call(session.fileLastEditedAt, file);
+      const editMs = hasFileTs ? session.fileLastEditedAt![file] : fallbackMs;
+      if (Number.isFinite(editMs) && editMs > 0 && nowMs - editMs > windowMs) {
+        continue;
+      }
       const owners = fileOwners.get(file) ?? [];
       owners.push(session);
       fileOwners.set(file, owners);
@@ -36,11 +52,15 @@ export function detectCollisions(sessions: RawSession[]): {
   }
 
   const collidingFiles = new Set<string>();
+  const collidingSessionIds = new Set<string>();
   const alerts: AlertItem[] = [];
 
   for (const [file, owners] of fileOwners.entries()) {
     if (owners.length >= 2) {
       collidingFiles.add(file);
+      for (const owner of owners) {
+        collidingSessionIds.add(owner.id);
+      }
       const names = owners.map((o) => o.name).join(' & ');
       alerts.push({
         id: `collision-${file}`,
@@ -53,7 +73,7 @@ export function detectCollisions(sessions: RawSession[]): {
     }
   }
 
-  return { alerts, collidingFiles };
+  return { alerts, collidingFiles, collidingSessionIds };
 }
 
 export function detectStaleWork(opts: {
@@ -172,10 +192,16 @@ export function computeEfficiency(
 export function buildAgentTasks(
   sessions: RawSession[],
   collidingFiles: Set<string>,
+  collidingSessionIds?: Set<string>,
 ): AgentTask[] {
-  return sessions.slice(0, 12).map((s) => {
+  const ordered = [...sessions].sort(
+    (a, b) => Number(b.active) - Number(a.active) || b.updatedAt.localeCompare(a.updatedAt),
+  );
+  return ordered.slice(0, 12).map((s) => {
     const activeFile = s.editedFiles[s.editedFiles.length - 1] ?? '—';
-    const collision = s.editedFiles.some((f) => collidingFiles.has(f));
+    const collision = collidingSessionIds
+      ? collidingSessionIds.has(s.id)
+      : s.active && s.editedFiles.some((f) => collidingFiles.has(f));
     return {
       id: s.id,
       name: s.name,
@@ -184,6 +210,7 @@ export function buildAgentTasks(
       summary: s.summary ?? s.name,
       file: activeFile,
       collision,
+      active: s.active,
       workType: s.workType ?? (s.pendingQuestion ? 'Blocked' : s.active ? 'Coding' : 'Reviewing'),
       progressPct: s.progressPct ?? (s.pendingQuestion ? 70 : s.active ? 50 : 100),
       updatedAt: s.updatedAt,
