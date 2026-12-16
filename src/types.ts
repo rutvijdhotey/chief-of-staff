@@ -81,6 +81,7 @@ export interface AgentTask {
   workType: WorkType;
   progressPct: number;
   updatedAt: string;
+  deepLink?: string;
 }
 
 export interface ThrashCallout {
@@ -111,6 +112,7 @@ export interface AlertItem {
   title: string;
   detail: string;
   targetId?: string;
+  fingerprint?: string;
 }
 
 export type TicketStatus = 'to do' | 'in progress' | 'in review' | 'blocked' | 'done';
@@ -133,12 +135,21 @@ export interface PhaseProgress {
   folder?: string;
   state?: string;
   tickets?: TicketItem[];
+  group?: 'main' | 'other';
+  sourceBranch?: string;
+}
+
+export interface ProgressSummary {
+  overallPct: number;
+  ticketsDone: number;
+  ticketsTotal: number;
 }
 
 export interface ProjectProgress {
   overallPct: number;
   ticketsDone: number;
   ticketsTotal: number;
+  mainProgress?: ProgressSummary;
   sourceOfTruth: string;
   paceEta?: string;
   phases: PhaseProgress[];

@@ -375,4 +375,50 @@ describe('antigravity collector', () => {
     // Must NOT leak into Notebound (only mentioned in stdout, follow-up question, and prose)
     expect(parseAntigravityTranscript(jsonl, 'conv-cross', '/Users/alice/Notebound')).toBeNull();
   });
+
+  it('attributes cross-repo sessions to the primary repo with majority of edits/reads', () => {
+    const nowIso = new Date().toISOString();
+    const jsonl = [
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        created_at: nowIso,
+        content: '<USER_REQUEST>\n/grill-me\nA few notes for the chief of staff\n</USER_REQUEST>',
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        created_at: nowIso,
+        tool_calls: [
+          { name: 'edit_file', args: { Path: JSON.stringify('/Users/alice/chief-of-staff/src/cli/tui.ts') } },
+          { name: 'edit_file', args: { Path: JSON.stringify('/Users/alice/chief-of-staff/src/cli/tui-render.ts') } },
+          { name: 'edit_file', args: { Path: JSON.stringify('/Users/alice/chief-of-staff/src/engine/dedup.ts') } },
+          { name: 'read_file', args: { Path: JSON.stringify('/Users/alice/Notebound/docs/plans/README.md') } },
+          { name: 'edit_file', args: { Path: JSON.stringify('/Users/alice/Notebound/docs/TRACKER.md') } },
+        ],
+      }),
+    ].join('\n');
+
+    const cosSession = parseAntigravityTranscript(jsonl, 'conv-9fc224d0', '/Users/alice/chief-of-staff');
+    expect(cosSession).not.toBeNull();
+    // Strips leading slash command line and uses meaningful brief
+    expect(cosSession!.summary).toBe('A few notes for the chief of staff');
+    expect(cosSession!.summary).not.toContain('9fc224d0');
+
+    // Must NOT leak into Notebound even though it touched 1 file there
+    expect(parseAntigravityTranscript(jsonl, 'conv-9fc224d0', '/Users/alice/Notebound')).toBeNull();
+  });
+
+  it('never falls back to raw hash in summary when user text is missing', () => {
+    const jsonl = JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      source: 'MODEL',
+      created_at: '2026-12-13T16:42:00Z',
+      tool_calls: [{ name: 'edit_file', args: { Path: '/Users/alice/my-app/src/index.ts' } }],
+    });
+    const session = parseAntigravityTranscript(jsonl, 'abcdef123456', '/Users/alice/my-app');
+    expect(session).not.toBeNull();
+    expect(session!.summary).toBe('Editing src/index.ts');
+    expect(session!.summary).not.toContain('abcdef12');
+  });
 });

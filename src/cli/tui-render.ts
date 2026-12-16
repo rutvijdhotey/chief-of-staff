@@ -1,4 +1,26 @@
-import type { ProjectSnapshot } from '../types.js';
+import type { ProjectSnapshot, ToolKind } from '../types.js';
+import { getAlertFingerprint } from '../engine/dedup.js';
+
+export type HarnessFilter = 'all' | 'claude' | 'agy';
+
+export type SelectableItem =
+  | { kind: 'alert'; id: string; fingerprint: string; label: string }
+  | {
+      kind: 'needsMe';
+      id: string;
+      tool: ToolKind;
+      sessionId: string;
+      deepLink?: string;
+      label: string;
+    }
+  | {
+      kind: 'agent';
+      id: string;
+      tool: ToolKind;
+      sessionId: string;
+      deepLink?: string;
+      label: string;
+    };
 
 export interface TuiRenderOptions {
   width: number;
@@ -7,8 +29,98 @@ export interface TuiRenderOptions {
   activeProjectIndex?: number;
   connectionState?: 'live' | 'reconnecting' | 'snapshot';
   lastError?: string;
+  statusMessage?: string;
   noColor?: boolean;
   hyperlinks?: boolean;
+  selectedIndex?: number;
+  harnessFilter?: HarnessFilter;
+  featureFilter?: string;
+}
+
+const SAFE_CONVERSATION_LINK_RE = /^conversation:\/\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+export function filterSnapshotView(
+  snap: ProjectSnapshot,
+  opts: { harnessFilter?: HarnessFilter; featureFilter?: string } = {},
+): ProjectSnapshot {
+  const harness = opts.harnessFilter ?? 'all';
+  const feature = opts.featureFilter?.trim().toLowerCase() || '';
+
+  const matchesFeature = (text: string): boolean => !feature || text.toLowerCase().includes(feature);
+
+  const needsMe = snap.needsMe.filter((nm) => {
+    if (harness !== 'all' && nm.tool !== harness) return false;
+    if (!feature) return true;
+    return (
+      matchesFeature(nm.title) ||
+      matchesFeature(nm.sessionSummary ?? '') ||
+      matchesFeature(nm.ticket)
+    );
+  });
+
+  const agents = snap.agents.filter((ag) => {
+    if (harness !== 'all' && ag.tool !== harness) return false;
+    if (!feature) return true;
+    return (
+      matchesFeature(ag.summary) ||
+      matchesFeature(ag.ticket) ||
+      matchesFeature(ag.file)
+    );
+  });
+
+  const alerts = feature
+    ? snap.alerts.filter((a) => matchesFeature(`${a.title} ${a.detail} ${a.id}`))
+    : snap.alerts;
+
+  const phases = feature
+    ? snap.progress.phases.filter(
+        (ph) => matchesFeature(ph.name) || matchesFeature(ph.folder ?? ''),
+      )
+    : snap.progress.phases;
+
+  return {
+    ...snap,
+    needsMe,
+    agents,
+    alerts,
+    progress: {
+      ...snap.progress,
+      phases,
+    },
+  };
+}
+
+export function buildSelectableItems(snap: ProjectSnapshot): SelectableItem[] {
+  const items: SelectableItem[] = [];
+  for (const a of snap.alerts.slice(0, 4)) {
+    items.push({
+      kind: 'alert',
+      id: a.id,
+      fingerprint: getAlertFingerprint(a),
+      label: sanitizeTerminalText(a.title),
+    });
+  }
+  for (const nm of snap.needsMe.slice(0, 5)) {
+    items.push({
+      kind: 'needsMe',
+      id: nm.id,
+      tool: nm.tool,
+      sessionId: nm.sessionId,
+      deepLink: nm.deepLink,
+      label: sanitizeTerminalText(nm.sessionSummary || nm.title),
+    });
+  }
+  for (const ag of snap.agents.slice(0, 6)) {
+    items.push({
+      kind: 'agent',
+      id: ag.id,
+      tool: ag.tool,
+      sessionId: ag.id,
+      deepLink: ag.deepLink,
+      label: sanitizeTerminalText(ag.summary),
+    });
+  }
+  return items;
 }
 
 // Matches CSI (\x1b[...) and OSC (\x1b]...BEL or \x1b]...\x1b\\) sequences
@@ -36,6 +148,9 @@ export function osc8Link(url: string | undefined, label: string, enabled: boolea
   // Reject any control chars or whitespace in URL before parsing
   // eslint-disable-next-line no-control-regex
   if (/[\x00-\x1f\x7f-\x9f\s]/.test(url)) return safeLabel;
+  if (SAFE_CONVERSATION_LINK_RE.test(url)) {
+    return `\x1b]8;;${url}\x07${safeLabel}\x1b]8;;\x07`;
+  }
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -223,29 +338,26 @@ function sectionHeader(title: string, width: number, p: Palette): string {
 function renderPulseLines(snap: ProjectSnapshot, width: number, p: Palette): string[] {
   const lines: string[] = [];
 
-  // Next 3 Moves
-  lines.push(sectionHeader('NEXT 3 MOVES', width, p));
-  if (snap.moves.length === 0) {
-    lines.push(p.green(' ✓ All clear — no urgent moves'));
-  } else {
-    for (let i = 0; i < Math.min(3, snap.moves.length); i++) {
-      const m = snap.moves[i];
-      const tag =
-        m.type === 'pr' ? p.green('PR') : m.type === 'alert' ? p.red('AL') : p.amber('NM');
-      lines.push(` ${p.bold(`${i + 1}.`)} [${tag}] ${sanitizeTerminalText(m.label)}`);
-    }
-  }
-  lines.push('');
-
-  // Progress
+  // Progress (Overall + optional Main mini-projects sub-bar, active phases on top)
   lines.push(sectionHeader('PROGRESS', width, p));
-  const barWidth = Math.max(4, Math.min(18, width - 20));
+  const barWidth = Math.max(4, Math.min(16, width - 22));
   const bar = renderProgressBar(snap.progress.overallPct, barWidth, p);
   lines.push(
     ` ${bar} ${p.bold(`${snap.progress.overallPct}%`)} (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})`,
   );
+  if (snap.progress.mainProgress) {
+    const mp = snap.progress.mainProgress;
+    const subBar = renderProgressBar(mp.overallPct, Math.max(4, barWidth - 4), p);
+    lines.push(
+      ` ${subBar} ${p.cyan('Main')} ${p.bold(`${mp.overallPct}%`)} ${p.dim(`(${mp.ticketsDone}/${mp.ticketsTotal})`)}`,
+    );
+  }
   if (snap.progress.phases.length > 0 && snap.progress.phases.some((ph) => ph.state || ph.tickets)) {
-    for (const ph of snap.progress.phases.slice(0, 4)) {
+    const orderedPhases = [
+      ...snap.progress.phases.filter((ph) => ph.pct < 100),
+      ...snap.progress.phases.filter((ph) => ph.pct >= 100),
+    ];
+    for (const ph of orderedPhases.slice(0, 6)) {
       const safeName = sanitizeTerminalText(ph.name);
       const hasBlocked = /[1-9]\d*\s+blocked/.test(ph.state ?? '');
       const glyph =
@@ -262,6 +374,9 @@ function renderPulseLines(snap: ProjectSnapshot, width: number, p: Palette): str
           ? ` ${hasBlocked ? p.amber(sanitizeTerminalText(ph.state)) : p.cyan(sanitizeTerminalText(ph.state))}`
           : '';
       lines.push(` ${glyph} ${safeName} ${count}${stateTag}`);
+      if (ph.sourceBranch) {
+        lines.push(p.dim(`   ↳ ${sanitizeTerminalText(ph.sourceBranch)}`));
+      }
     }
   }
   lines.push(p.dim(` src: ${sanitizeTerminalText(snap.progress.sourceOfTruth)}`));
@@ -300,22 +415,32 @@ function renderPulseLines(snap: ProjectSnapshot, width: number, p: Palette): str
   return lines.map((l) => padRightAnsi(l, width));
 }
 
+function isRawSessionHash(label: string): boolean {
+  return /^(?:agy|claude)-[a-f0-9]{6,}$/i.test(label.trim());
+}
+
 function renderMainLines(
   snap: ProjectSnapshot,
   width: number,
   p: Palette,
   hyperlinks: boolean,
+  selectedIndex?: number,
 ): string[] {
   const lines: string[] = [];
+  let rowIdx = 0;
+  const cursorPrefix = (isSelected: boolean): string =>
+    isSelected ? p.bold(p.cyan('▸ ')) : '  ';
 
   // Alerts (only when present)
   if (snap.alerts.length > 0) {
     lines.push(sectionHeader(`ALERTS (${snap.alerts.length})`, width, p));
     for (const a of snap.alerts.slice(0, 4)) {
+      const isSelected = selectedIndex === rowIdx;
+      rowIdx++;
       const safeKind = sanitizeTerminalText(a.kind).toUpperCase();
       const badge = a.severity === 'red' ? p.red(`[${safeKind}]`) : p.amber(`[${safeKind}]`);
       lines.push(
-        ` ${badge} ${sanitizeTerminalText(a.title)} ${p.dim(`— ${sanitizeTerminalText(a.detail)}`)}`,
+        `${cursorPrefix(isSelected)}${badge} ${sanitizeTerminalText(a.title)} ${p.dim(`— ${sanitizeTerminalText(a.detail)}`)}`,
       );
     }
     lines.push('');
@@ -329,6 +454,8 @@ function renderMainLines(
     lines.push(p.green(' ✓ All clear — nothing waiting on you'));
   } else {
     for (const item of snap.needsMe.slice(0, 5)) {
+      const isSelected = selectedIndex === rowIdx;
+      rowIdx++;
       const toolTag = item.tool === 'claude' ? p.magenta('CLAUDE') : p.cyan('AGY');
       const safeKind = sanitizeTerminalText(item.kind);
       const kindTag =
@@ -336,11 +463,20 @@ function renderMainLines(
           ? p.red(safeKind)
           : p.amber(safeKind);
       const age = p.dim(sanitizeTerminalText(item.age));
-      const convLabel = item.sessionSummary
-        ? sanitizeTerminalText(item.sessionSummary).slice(0, 42)
-        : sanitizeTerminalText(item.sessionName);
+      const cleanSummary = sanitizeTerminalText(item.sessionSummary ?? '');
+      const cleanName = sanitizeTerminalText(item.sessionName ?? '');
+      const rawBrief =
+        cleanSummary && !isRawSessionHash(cleanSummary)
+          ? cleanSummary
+          : cleanName && !isRawSessionHash(cleanName)
+            ? cleanName
+            : item.tool === 'claude'
+              ? 'Claude chat'
+              : 'Antigravity chat';
+      const convBrief = rawBrief.slice(0, 42);
+      const linkedBrief = osc8Link(item.deepLink, convBrief, hyperlinks);
       lines.push(
-        ` [${toolTag}] ${kindTag} ${p.bold(convLabel)} ${age} — ${sanitizeTerminalText(item.title)}`,
+        `${cursorPrefix(isSelected)}[${toolTag}] ${kindTag} ${p.bold(linkedBrief)} ${age} — ${sanitizeTerminalText(item.title)}`,
       );
     }
   }
@@ -353,12 +489,22 @@ function renderMainLines(
     lines.push(p.dim(' No active agents'));
   } else {
     for (const ag of snap.agents.slice(0, 6)) {
-      const safeName = sanitizeTerminalText(ag.name);
-      const safeSummary = sanitizeTerminalText(ag.summary);
-      const safeFile = ag.file ? ` (${sanitizeTerminalText(ag.file)})` : '';
+      const isSelected = selectedIndex === rowIdx;
+      rowIdx++;
+      const rawSummary = sanitizeTerminalText(ag.summary);
+      const safeSummary =
+        rawSummary && !isRawSessionHash(rawSummary)
+          ? rawSummary
+          : ag.tool === 'claude'
+            ? 'Claude session'
+            : 'Antigravity session';
+      const linkedSummary = osc8Link(ag.deepLink, safeSummary, hyperlinks);
+      const safeFile = ag.file && ag.file !== '—' ? ` (${sanitizeTerminalText(ag.file)})` : '';
       if (!ag.active) {
         const plainTool = ag.tool === 'claude' ? 'CLD' : 'AGY';
-        lines.push(p.dim(` [${plainTool}] ${safeName} Done — ${safeSummary}${safeFile}`));
+        lines.push(
+          `${cursorPrefix(isSelected)}${p.dim(`[${plainTool}] Done — `)}${p.dim(linkedSummary)}${p.dim(safeFile)}`,
+        );
         continue;
       }
       const toolTag = ag.tool === 'claude' ? p.magenta('CLD') : p.cyan('AGY');
@@ -373,7 +519,7 @@ function renderMainLines(
       const pct = p.dim(`${Math.round(ag.progressPct)}%`);
       const filePart = safeFile ? p.dim(safeFile) : '';
       lines.push(
-        ` [${toolTag}] ${p.bold(safeName)} ${wt} ${pct}${colFlag} — ${safeSummary}${filePart}`,
+        `${cursorPrefix(isSelected)}[${toolTag}] ${wt} ${pct}${colFlag} — ${p.bold(linkedSummary)}${filePart}`,
       );
     }
   }
@@ -444,12 +590,15 @@ export function renderConnectingScreen(
     .join('\n');
 }
 
-export function renderCockpit(snapshot: ProjectSnapshot, opts: TuiRenderOptions): string {
+export function renderCockpit(rawSnapshot: ProjectSnapshot, opts: TuiRenderOptions): string {
   const width = Math.max(1, Math.floor(opts.width || 80));
   const height = Math.max(4, Math.floor(opts.height || 24));
   const noColor = Boolean(opts.noColor);
   const hyperlinks = Boolean(opts.hyperlinks) && !noColor;
   const p = makePalette(noColor);
+  const harnessFilter = opts.harnessFilter ?? 'all';
+  const featureFilter = opts.featureFilter?.trim() || undefined;
+  const snapshot = filterSnapshotView(rawSnapshot, { harnessFilter, featureFilter });
 
   // Header
   const projectName = sanitizeTerminalText(snapshot.project);
@@ -460,6 +609,13 @@ export function renderCockpit(snapshot: ProjectSnapshot, opts: TuiRenderOptions)
       ? (opts.activeProjectIndex % projCount) + 1
       : 1;
   const projBadge = projCount > 1 ? ` [${projIdx}/${projCount}]` : '';
+  const harnessBadge =
+    harnessFilter !== 'all'
+      ? ` ${harnessFilter === 'claude' ? p.magenta('[CLAUDE]') : p.cyan('[AGY]')}`
+      : '';
+  const featureBadge = featureFilter
+    ? ` ${p.amber(`[${sanitizeTerminalText(featureFilter)}]`)}`
+    : '';
 
   const connState = opts.connectionState ?? 'live';
   const statusBadge =
@@ -469,7 +625,7 @@ export function renderCockpit(snapshot: ProjectSnapshot, opts: TuiRenderOptions)
         ? p.amber('◌ RECONNECTING')
         : p.cyan('◉ SNAPSHOT');
 
-  const leftHeader = `${p.bold(p.cyan('cos://'))} ${p.bold(projectName)} ${p.dim(`(${branchName})`)}${p.dim(projBadge)}`;
+  const leftHeader = `${p.bold(p.cyan('cos://'))} ${p.bold(projectName)} ${p.dim(`(${branchName})`)}${p.dim(projBadge)}${harnessBadge}${featureBadge}`;
   const rightHeader = `${statusBadge} ${p.dim(formatTime(snapshot.generatedAt))}`;
   const gap = Math.max(1, width - visibleLength(leftHeader) - visibleLength(rightHeader));
   const headerLine = truncateAnsi(leftHeader + ' '.repeat(gap) + rightHeader, width);
@@ -480,6 +636,10 @@ export function renderCockpit(snapshot: ProjectSnapshot, opts: TuiRenderOptions)
     statusBanner.push(
       truncateAnsi(p.amber(` ! ${sanitizeTerminalText(opts.lastError)}`), width),
     );
+  } else if (opts.statusMessage) {
+    statusBanner.push(
+      truncateAnsi(p.cyan(` · ${sanitizeTerminalText(opts.statusMessage)}`), width),
+    );
   }
 
   // Body
@@ -488,7 +648,7 @@ export function renderCockpit(snapshot: ProjectSnapshot, opts: TuiRenderOptions)
     const leftWidth = Math.min(40, Math.max(32, Math.floor(width * 0.32)));
     const rightWidth = width - leftWidth - 3; // " │ "
     const leftLines = renderPulseLines(snapshot, leftWidth, p);
-    const rightLines = renderMainLines(snapshot, rightWidth, p, hyperlinks);
+    const rightLines = renderMainLines(snapshot, rightWidth, p, hyperlinks, opts.selectedIndex);
     const totalRows = Math.max(leftLines.length, rightLines.length);
     const sep = p.dim(' │ ');
     bodyLines = [];
@@ -499,14 +659,14 @@ export function renderCockpit(snapshot: ProjectSnapshot, opts: TuiRenderOptions)
     }
   } else {
     const pulse = renderPulseLines(snapshot, width, p);
-    const main = renderMainLines(snapshot, width, p, hyperlinks);
+    const main = renderMainLines(snapshot, width, p, hyperlinks, opts.selectedIndex);
     bodyLines = [...pulse, '', ...main];
   }
 
   // Footer
   const footerSep = p.dim('─'.repeat(width));
   const footerText = truncateAnsi(
-    ` ${p.dim('READ-ONLY')}  ${p.bold('[p]')} project  ${p.bold('[o]')} open browser  ${p.bold('[r]')} refresh  ${p.bold('[q]')} quit`,
+    ` ${p.bold('[↑/↓]')} select  ${p.bold('[↵]')} open  ${p.bold('[d]')} dismiss  ${p.bold('[u]')} restore  ${p.bold('[h]')} harness  ${p.bold('[f]')} feature  ${p.bold('[p]')} proj  ${p.bold('[o]')} web  ${p.bold('[r]')} refresh  ${p.bold('[q]')} quit`,
     width,
   );
 

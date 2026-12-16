@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtemp } from 'node:fs/promises';
+import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DedupEngine, computeNextMoves } from '../../src/engine/dedup.js';
+import { DedupEngine, computeNextMoves, getAlertFingerprint } from '../../src/engine/dedup.js';
+import { detectStaleWork } from '../../src/engine/rework.js';
 
 describe('dedup engine', () => {
   it('auto-resolves a question answered in another session and caches by hash', async () => {
@@ -268,5 +269,83 @@ describe('dedup engine', () => {
     expect(res.needsMe[0].title).toBe('Bash');
     expect(res.needsMe[0].sessionSummary).toBe('Wire Siri capture intent handler');
     expect(res.needsMe[0].ticket).toBe('SIRI-01');
+  });
+
+  it('keeps stale-branch alert dismissed as hours tick (52h -> 53h) and re-shows when lastCommitIso changes', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-stale-fp-'));
+    const engine = new DedupEngine({ cachePath: join(dir, 'cache.json') });
+
+    const commit1 = '2026-12-10T00:00:00Z';
+    const alerts52h = detectStaleWork({
+      openPrs: [],
+      lastCommitIso: commit1,
+      now: new Date('2026-12-12T04:00:00Z'), // 52h later
+    });
+    expect(alerts52h).toHaveLength(1);
+    expect(alerts52h[0].title).toBe('No commits for 52h');
+
+    await engine.dismissAlert(alerts52h[0].id, getAlertFingerprint(alerts52h[0]));
+
+    // 1 hour later (53h) -> same commit -> stays dismissed
+    const alerts53h = detectStaleWork({
+      openPrs: [],
+      lastCommitIso: commit1,
+      now: new Date('2026-12-12T05:00:00Z'),
+    });
+    expect(alerts53h[0].title).toBe('No commits for 53h');
+    expect(await engine.filterAlerts(alerts53h)).toHaveLength(0);
+
+    // New commit lands and later becomes stale -> different fingerprint -> reappears
+    const alertsNewCommit = detectStaleWork({
+      openPrs: [],
+      lastCommitIso: '2026-12-12T06:00:00Z',
+      now: new Date('2026-12-13T06:00:00Z'),
+    });
+    expect(await engine.filterAlerts(alertsNewCommit)).toHaveLength(1);
+  });
+
+  it('handles corrupt cache JSON, prototype-pollution keys, >512-char fingerprints, concurrent cold-start dismissals, and write-queue recovery', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-dedup-resilience-'));
+    const cachePath = join(dir, 'cache.json');
+
+    // 1. Corrupt JSON degrades cleanly
+    await writeFile(cachePath, '{corrupt json', 'utf8');
+    const engine1 = new DedupEngine({ cachePath });
+    const longAlert = {
+      id: 'drift-long',
+      kind: 'Drift' as const,
+      severity: 'amber' as const,
+      title: 'Long drift',
+      detail: 'x'.repeat(700),
+    };
+    expect(await engine1.filterAlerts([longAlert])).toHaveLength(1);
+
+    // 2. Concurrent cold-start dismissals on a fresh instance preserve both keys
+    const engine2 = new DedupEngine({ cachePath });
+    await Promise.all([
+      engine2.dismissAlert('alert-a', 'fp-a'),
+      engine2.dismissAlert('alert-b', 'fp-b'),
+      engine2.dismissAlert(longAlert.id, getAlertFingerprint(longAlert)),
+      engine2.dismissAlert('__proto__', 'polluted'),
+    ]);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    const engine3 = new DedupEngine({ cachePath });
+    const filtered = await engine3.filterAlerts([
+      { id: 'alert-a', kind: 'Blocked', severity: 'amber', title: 'A', detail: 'A', fingerprint: 'fp-a' },
+      { id: 'alert-b', kind: 'Blocked', severity: 'amber', title: 'B', detail: 'B', fingerprint: 'fp-b' },
+      longAlert,
+      { id: 'alert-c', kind: 'Blocked', severity: 'amber', title: 'C', detail: 'C', fingerprint: 'fp-c' },
+    ]);
+    expect(filtered.map((a) => a.id)).toEqual(['alert-c']);
+
+    // 3. Transient write failure does not poison writeQueue
+    const roDir = await mkdtemp(join(tmpdir(), 'cos-dedup-ro-'));
+    const roCachePath = join(roDir, 'cache.json');
+    const engine4 = new DedupEngine({ cachePath: roCachePath });
+    await chmod(roDir, 0o500);
+    await expect(engine4.dismissAlert('fail-1', 'fp-1')).rejects.toThrow();
+    await chmod(roDir, 0o700);
+    await expect(engine4.dismissAlert('ok-2', 'fp-2')).resolves.toBeUndefined();
   });
 });

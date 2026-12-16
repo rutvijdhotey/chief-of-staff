@@ -112,12 +112,14 @@ describe('Variant C web UI renderer', () => {
       cmdFilter: '',
       mergeConfirmId: null,
     });
-    expect(html).toContain('Next 3 Moves');
+    expect(html).not.toContain('Next 3 Moves');
     expect(html).toContain('Progress');
     expect(html).toContain('Thrash &amp; Burn');
     expect(html).toContain('Shipped 24h (1)');
     expect(html).toContain('Auto-resolved (1)');
     expect(html).toContain('GitHub ↗');
+    expect(html).toContain('data-dismiss-alert="al-1"');
+    expect(html).not.toContain('claude-sess_1');
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).not.toContain('vc-shell term-empty');
 
@@ -351,5 +353,105 @@ describe('Variant C web UI renderer', () => {
     });
     expect(html).toContain('Wire &lt;Siri&gt; capture');
     expect(html).not.toContain('<Siri>');
+  });
+
+  it('renders dual Overall + Main progress pills/sub-bar, active-first phase sort, and harness/feature filtering', () => {
+    const snap: ProjectSnapshot = {
+      project: 'notebound',
+      repoPath: '/tmp/notebound',
+      branch: 'v2',
+      generatedAt: new Date().toISOString(),
+      ghAvailable: true,
+      needsMe: [
+        {
+          id: 'nm-c',
+          kind: 'Decision',
+          tool: 'claude',
+          sessionId: 'c1',
+          sessionName: 'claude-c1',
+          sessionSummary: 'Siri capture parser',
+          ticket: '03',
+          title: 'Use AST?',
+          age: '1m',
+          updatedAt: '2026-12-15T10:00:00Z',
+          quickReplies: [],
+          logTail: [],
+        },
+        {
+          id: 'nm-a',
+          kind: 'Decision',
+          tool: 'agy',
+          sessionId: 'a1',
+          sessionName: 'agy-a1',
+          sessionSummary: 'Identity cleanup',
+          ticket: '01',
+          title: 'Drop flag?',
+          age: '2m',
+          updatedAt: '2026-12-15T10:00:00Z',
+          quickReplies: [],
+          logTail: [],
+        },
+      ],
+      autoResolved: [],
+      prsOpen: [],
+      prsMerged: [],
+      agents: [],
+      alerts: [],
+      moves: [],
+      progress: {
+        overallPct: 88,
+        ticketsDone: 71,
+        ticketsTotal: 81,
+        mainProgress: { overallPct: 85, ticketsDone: 57, ticketsTotal: 67 },
+        sourceOfTruth: 'docs/plans/*-tickets',
+        phases: [
+          { name: 'Identity', done: 13, total: 13, pct: 100, state: 'done', group: 'main' },
+          {
+            name: 'Siri capture',
+            done: 2,
+            total: 5,
+            pct: 40,
+            state: 'next: 03',
+            current: true,
+            group: 'main',
+            sourceBranch: 'feat/siri-capture',
+          },
+        ],
+      },
+      telemetry: {
+        spend24h: '$0.00',
+        tokens24h: '0',
+        claudeSpend: '$0.00',
+        agySpend: '$0.00',
+        costPerPr: '—',
+        costDelta: 'clean',
+        efficiencyPct: 100,
+        reworkPct: 0,
+        thrashCallouts: [],
+      },
+    };
+
+    const htmlAll = renderCockpitHtml(snap, {
+      projects: ['/tmp/notebound'],
+      selectedItemId: null,
+      cmdFilter: '',
+      mergeConfirmId: null,
+      harnessFilter: 'all',
+    });
+    expect(htmlAll).toContain('All 88% (71/81)');
+    expect(htmlAll).toContain('Main 85% (57/67)');
+    expect(htmlAll).toContain('Main mini-projects');
+    expect(htmlAll).toContain('↳ feat/siri-capture');
+    expect(htmlAll.indexOf('Siri capture')).toBeLessThan(htmlAll.indexOf('Identity'));
+
+    const htmlClaude = renderCockpitHtml(snap, {
+      projects: ['/tmp/notebound'],
+      selectedItemId: null,
+      cmdFilter: '',
+      mergeConfirmId: null,
+      harnessFilter: 'claude',
+    });
+    expect(htmlClaude).toContain('Siri capture parser');
+    expect(htmlClaude).not.toContain('Identity cleanup');
   });
 });

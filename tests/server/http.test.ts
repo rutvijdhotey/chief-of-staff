@@ -53,6 +53,8 @@ describe('cos local HTTP server security & mutations', () => {
       mergePr: async () => ({ ok: true, status: 200, message: 'Merged' }),
       replyToSession: async () => ({ ok: true, mode: 'resumed' }),
       dismissNeedsMe: async () => {},
+      dismissAlert: async () => {},
+      restoreAllAlerts: async () => {},
       restoreAutoResolved: async () => {},
       ingestHookEvent: () => {},
       watch: () => () => {},
@@ -110,6 +112,73 @@ describe('cos local HTTP server security & mutations', () => {
       body: JSON.stringify({ tool: 'claude', text: 'hi' }),
     });
     expect(badUri.status).toBe(400);
+
+    // POST /api/alerts/dismiss requires auth and valid id + fingerprint
+    const unauthDismiss = await fetch(`${srv.url}/api/alerts/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'stale-repo-commits', fingerprint: 'stale-commit:2026-12-10T00:00:00Z' }),
+    });
+    expect(unauthDismiss.status).toBe(401);
+
+    const badDismiss = await fetch(`${srv.url}/api/alerts/dismiss`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer secret-tok',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ id: '', fingerprint: '' }),
+    });
+    expect(badDismiss.status).toBe(400);
+
+    const okDismiss = await fetch(`${srv.url}/api/alerts/dismiss`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer secret-tok',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ id: 'stale-repo-commits', fingerprint: 'stale-commit:2026-12-10T00:00:00Z' }),
+    });
+    expect(okDismiss.status).toBe(200);
+
+    // Cross-origin & unregistered repo blocked on alerts endpoints
+    const badOriginDismiss = await fetch(`${srv.url}/api/alerts/dismiss`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer secret-tok',
+        Origin: 'https://evil.example.com',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ id: 'stale-repo-commits', fingerprint: 'stale-commit:2026-12-10T00:00:00Z' }),
+    });
+    expect(badOriginDismiss.status).toBe(403);
+
+    const badRepoDismiss = await fetch(`${srv.url}/api/alerts/dismiss`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer secret-tok',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ repo: '/tmp/unregistered', id: 'a', fingerprint: 'fp' }),
+    });
+    expect(badRepoDismiss.status).toBe(400);
+
+    const unauthRestore = await fetch(`${srv.url}/api/alerts/restore-all`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(unauthRestore.status).toBe(401);
+
+    const okRestore = await fetch(`${srv.url}/api/alerts/restore-all`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer secret-tok',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({}),
+    });
+    expect(okRestore.status).toBe(200);
   });
 
   it('routes claude reply via execFile claude --resume with -- separator and agy reply via deeplink_copy', async () => {

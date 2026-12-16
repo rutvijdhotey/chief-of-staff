@@ -62,6 +62,7 @@ export function detectCollisions(
         collidingSessionIds.add(owner.id);
       }
       const names = owners.map((o) => o.name).join(' & ');
+      const ownerIds = owners.map((o) => o.id).sort().join(',');
       alerts.push({
         id: `collision-${file}`,
         kind: 'Collision',
@@ -69,6 +70,7 @@ export function detectCollisions(
         title: `File collision on ${file}`,
         detail: `${owners.length} active agents (${names}) are editing ${file} concurrently.`,
         targetId: owners[0].id,
+        fingerprint: `collision:${file}:${ownerIds}`.trim().slice(0, 512),
       });
     }
   }
@@ -99,6 +101,7 @@ export function detectStaleWork(opts: {
         title: `PR #${pr.num} idle for ${hrs}h`,
         detail: `"${pr.title}" has had no activity for ${hrs}h (threshold: ${staleHours}h).`,
         targetId: pr.id,
+        fingerprint: `stale-pr:${pr.num}:${pr.updatedAt}`,
       });
     }
   }
@@ -113,6 +116,7 @@ export function detectStaleWork(opts: {
         severity: 'amber',
         title: `No commits for ${hrs}h`,
         detail: `Active branch has no new commits in ${hrs}h (threshold: ${staleHours}h).`,
+        fingerprint: `stale-commit:${opts.lastCommitIso}`,
       });
     }
   }
@@ -207,13 +211,20 @@ export function buildAgentTasks(
       name: s.name,
       tool: s.tool,
       ticket: s.ticket ?? 'GENERAL',
-      summary: s.summary ?? s.name,
+      summary:
+        s.summary ||
+        (s.editedFiles.length > 0
+          ? `Editing ${s.editedFiles[0]}`
+          : s.tool === 'claude'
+            ? 'Claude session'
+            : 'Antigravity session'),
       file: activeFile,
       collision,
       active: s.active,
       workType: s.workType ?? (s.pendingQuestion ? 'Blocked' : s.active ? 'Coding' : 'Reviewing'),
       progressPct: s.progressPct ?? (s.pendingQuestion ? 70 : s.active ? 50 : 100),
       updatedAt: s.updatedAt,
+      deepLink: s.deepLink,
     };
   });
 }

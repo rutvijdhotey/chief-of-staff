@@ -156,7 +156,7 @@ describe('tui-render', () => {
     expect(plain).toContain('chief-of-staff');
     expect(plain).toContain('feat/terminal-cockpit');
     expect(plain).toContain('[1/2]');
-    expect(plain).toContain('NEXT 3 MOVES');
+    expect(plain).not.toContain('NEXT 3 MOVES');
     expect(plain).toContain('PROGRESS');
     expect(plain).toContain('BURN & REWORK');
     expect(plain).toContain('NEEDS ME');
@@ -164,8 +164,8 @@ describe('tui-render', () => {
     expect(plain).toContain('OPEN PRS');
     expect(plain).toContain('SHIPPED 24H');
     expect(plain).toContain('│'); // 2-column divider
-    expect(plain).toContain('[p] project');
-    expect(plain).toContain('[o] open browser');
+    expect(plain).toContain('[p] proj');
+    expect(plain).toContain('[o] web');
     expect(plain).toContain('[q] quit');
   });
 
@@ -356,20 +356,41 @@ describe('tui-render', () => {
     });
     const plain = renderCockpit(snap, { width: 140, height: 34, noColor: true });
     expect(plain).toContain('ACTIVE AGENTS (1)');
-    expect(plain).toContain('agy-live Coding 50%');
-    expect(plain).toContain('agy-done Done');
-    expect(plain).not.toContain('agy-done Coding');
+    expect(plain).toContain('[AGY] Coding 50% — Working on fix');
+    expect(plain).toContain('[AGY] Done — Finished earlier task');
+    expect(plain).not.toContain('agy-live');
+    expect(plain).not.toContain('agy-done');
 
     // In color mode, inactive agent line should be dimmed (ANSI \x1b[2m) and not amber (\x1b[33m)
     const colored = renderCockpit(snap, { width: 140, height: 34, noColor: false });
-    const doneLine = colored.split('\n').find((l) => l.includes('agy-done'));
+    const doneLine = colored.split('\n').find((l) => l.includes('Finished earlier task'));
     expect(doneLine).toBeDefined();
     expect(doneLine).toContain('\x1b[2m');
     expect(doneLine).not.toContain('\x1b[33m');
   });
 
-  it('displays conversation summary on NEEDS ME rows when present', () => {
+  it('displays conversation summary on NEEDS ME rows, hides raw hashes, renders dual Overall+Main bars, and supports conversation:// OSC-8 links', () => {
     const snap = makeSnapshot({
+      progress: {
+        overallPct: 88,
+        ticketsDone: 71,
+        ticketsTotal: 81,
+        mainProgress: { overallPct: 85, ticketsDone: 57, ticketsTotal: 67 },
+        sourceOfTruth: 'docs/plans/*-tickets',
+        phases: [
+          { name: 'Identity', pct: 100, done: 13, total: 13, state: 'done', group: 'main' },
+          {
+            name: 'Siri capture',
+            pct: 40,
+            done: 2,
+            total: 5,
+            state: 'next: 03',
+            current: true,
+            group: 'main',
+            sourceBranch: 'feat/siri-capture',
+          },
+        ],
+      },
       needsMe: [
         {
           id: 'nm-sum',
@@ -385,10 +406,42 @@ describe('tui-render', () => {
           quickReplies: ['Approve'],
           logTail: [],
         },
+        {
+          id: 'nm-hash-only',
+          kind: 'Decision',
+          tool: 'agy',
+          sessionId: 'conv-abc123',
+          sessionName: 'agy-9fc224d0',
+          ticket: 'GENERAL',
+          title: 'Pick layout?',
+          age: '1m',
+          updatedAt: '2026-12-13T18:19:00.000Z',
+          quickReplies: [],
+          logTail: [],
+          deepLink: 'conversation://conv-abc123',
+        },
       ],
     });
-    const out = renderCockpit(snap, { width: 140, height: 34, noColor: true });
+    const out = renderCockpit(snap, {
+      width: 140,
+      height: 34,
+      noColor: true,
+      selectedIndex: 0,
+      harnessFilter: 'all',
+    });
+    expect(out).toContain('Main 85% (57/67)');
+    expect(out).toContain('↳ feat/siri-capture');
+    // Active phase (Siri capture) appears above completed phase (Identity)
+    expect(out.indexOf('Siri capture')).toBeLessThan(out.indexOf('Identity'));
     expect(out).toContain('Wire Siri capture intent handler');
-    expect(out).toContain('Bash');
+    expect(out).not.toContain('agy-9fc224d0');
+    expect(out).not.toContain('claude-c2fda56f');
+    expect(out).toContain('▸ ');
+
+    // OSC-8 allows validated conversation:// links and rejects unsafe schemes
+    expect(osc8Link('conversation://conv-abc123', 'Chat', true)).toBe(
+      '\x1b]8;;conversation://conv-abc123\x07Chat\x1b]8;;\x07',
+    );
+    expect(osc8Link('conversation://bad id;rm', 'Chat', true)).toBe('Chat');
   });
 });

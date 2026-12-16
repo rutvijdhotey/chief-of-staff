@@ -15,6 +15,7 @@ import { startCosServer } from '../server/http.js';
 import { runCosMcpServer } from '../mcp/server.js';
 import { installClaudeConfig, installClaudeSlashCommand, installMcpConfig } from './init.js';
 import { assertLoopbackDaemonUrl, runTerminalCockpit } from './tui.js';
+import type { HarnessFilter } from './tui-render.js';
 
 const execFileAsync = promisify(execFile);
 const DAEMON_DIR = join(homedir(), '.cos-dash');
@@ -236,12 +237,17 @@ async function openCockpit(repoPath: string): Promise<void> {
   await openUrlInBrowser(targetUrl);
 }
 
-async function watchCockpit(repoPath: string): Promise<void> {
+async function watchCockpit(
+  repoPath: string,
+  opts: { harness?: HarnessFilter; feature?: string } = {},
+): Promise<void> {
   const { state, canonicalRepo } = await ensureDaemonAndRegister(repoPath);
   await runTerminalCockpit({
     daemonUrl: state.url,
     token: state.token,
     initialRepo: canonicalRepo,
+    initialHarness: opts.harness,
+    initialFeature: opts.feature,
     resolveDaemonState: async () => {
       const next = await readDaemonState();
       if (!next || !isPidAlive(next.pid)) return null;
@@ -340,9 +346,16 @@ async function main(): Promise<void> {
       await openCockpit(repoPath);
       break;
     case 'watch':
-    case 'tui':
-      await watchCockpit(repoPath);
+    case 'tui': {
+      const hIdx = args.indexOf('--harness');
+      const rawHarness = hIdx >= 0 ? args[hIdx + 1]?.toLowerCase() : undefined;
+      const harness: HarnessFilter =
+        rawHarness === 'claude' || rawHarness === 'agy' ? rawHarness : 'all';
+      const fIdx = args.indexOf('--feature');
+      const feature = fIdx >= 0 && args[fIdx + 1] ? args[fIdx + 1] : undefined;
+      await watchCockpit(repoPath, { harness, feature });
       break;
+    }
     case 'mcp':
       await runCosMcpServer(repoPath);
       break;
@@ -368,7 +381,9 @@ async function main(): Promise<void> {
       break;
     }
     default:
-      console.log('Usage: cos [brief|watch|tui|open|start|stop|init|mcp]');
+      console.log(
+        'Usage: cos [brief|watch|tui|open|start|stop|init|mcp] [--repo <path>] [--harness all|claude|agy] [--feature <name>]',
+      );
       break;
   }
 }

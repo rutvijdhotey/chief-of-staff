@@ -2,7 +2,13 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { RawSession } from '../types.js';
-import { extractTicket, inferWorkType, isQuestionText, normalizeFilePath } from './shared.js';
+import {
+  cleanChatBrief,
+  extractTicket,
+  inferWorkType,
+  isQuestionText,
+  normalizeFilePath,
+} from './shared.js';
 
 export function encodeClaudeProjectPath(repoPath: string): string {
   const normalized = repoPath.replace(/[/\\]+$/, '');
@@ -134,7 +140,10 @@ export function parseClaudeJsonl(
           if (text) {
             hasUserText = true;
             recentUserAnswers.push(text.slice(0, 300));
-            if (!summary) summary = text.slice(0, 100);
+            if (!summary) {
+              const cleaned = cleanChatBrief(text, 100);
+              if (cleaned) summary = cleaned;
+            }
             if (!ticket) ticket = extractTicket(text);
             log.push(`[user] ${text.slice(0, 180)}`);
           }
@@ -168,7 +177,10 @@ export function parseClaudeJsonl(
     pendingQuestion,
     recentUserAnswers: recentUserAnswers.slice(-10),
     ticket: ticket ?? 'GENERAL',
-    summary: summary ?? (pendingQuestion ? pendingQuestion.slice(0, 80) : `Claude session ${sessionId.slice(0, 8)}`),
+    summary:
+      summary ||
+      (pendingQuestion ? cleanChatBrief(pendingQuestion, 80) : undefined) ||
+      (editedSet.size > 0 ? `Editing ${[...editedSet][0]}` : 'Claude session'),
     workType: inferWorkType(toolNames, Boolean(pendingQuestion)),
     progressPct: pendingQuestion ? 70 : active ? 50 : 100,
     log: log.slice(-20),

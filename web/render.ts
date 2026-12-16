@@ -5,6 +5,8 @@ export interface CockpitUiState {
   selectedItemId: string | null;
   cmdFilter: string;
   mergeConfirmId: string | null;
+  harnessFilter?: 'all' | 'claude' | 'agy';
+  featureFilter?: string;
 }
 
 export function escapeHtml(str: string): string {
@@ -45,12 +47,22 @@ export function renderCockpitHtml(
   ui: CockpitUiState,
 ): string {
   const q = ui.cmdFilter.trim().toLowerCase();
+  const harness = ui.harnessFilter ?? 'all';
+  const feature = ui.featureFilter?.trim().toLowerCase() ?? '';
+  const matchesFeature = (text: string): boolean => !feature || text.toLowerCase().includes(feature);
+
   const filteredNm = snap.needsMe.filter(
     (nm) =>
-      !q ||
-      nm.title.toLowerCase().includes(q) ||
-      nm.ticket.toLowerCase().includes(q) ||
-      nm.kind.toLowerCase().includes(q),
+      (harness === 'all' || nm.tool === harness) &&
+      (!feature ||
+        matchesFeature(nm.title) ||
+        matchesFeature(nm.sessionSummary ?? '') ||
+        matchesFeature(nm.ticket)) &&
+      (!q ||
+        nm.title.toLowerCase().includes(q) ||
+        (nm.sessionSummary ?? '').toLowerCase().includes(q) ||
+        nm.ticket.toLowerCase().includes(q) ||
+        nm.kind.toLowerCase().includes(q)),
   );
   const filteredPr = snap.prsOpen.filter(
     (pr) =>
@@ -59,9 +71,20 @@ export function renderCockpitHtml(
       String(pr.num).includes(q) ||
       pr.branch.toLowerCase().includes(q),
   );
+  const filteredAgents = snap.agents.filter(
+    (ag) =>
+      (harness === 'all' || ag.tool === harness) &&
+      (!feature ||
+        matchesFeature(ag.summary) ||
+        matchesFeature(ag.ticket) ||
+        matchesFeature(ag.file)),
+  );
+  const filteredAlerts = feature
+    ? snap.alerts.filter((a) => matchesFeature(`${a.title} ${a.detail} ${a.id}`))
+    : snap.alerts;
 
   const selected =
-    snap.needsMe.find((x) => x.id === ui.selectedItemId) ??
+    filteredNm.find((x) => x.id === ui.selectedItemId) ??
     filteredNm[0] ??
     null;
 
@@ -73,16 +96,20 @@ export function renderCockpitHtml(
     })
     .join('');
 
-  const movesHtml = snap.moves.length
-    ? snap.moves
-        .map(
-          (m, i) => `
-          <div class="move-card" data-move-type="${escapeHtml(m.type)}" data-move-id="${escapeHtml(m.id)}">
-            <span class="mono" style="color:var(--accent);">${i + 1}.</span> ${escapeHtml(m.label)}
-          </div>`,
-        )
-        .join('')
-    : '<div class="badge badge-green">All clear</div>';
+  const sortedAllPhases = [
+    ...snap.progress.phases.filter((ph) => ph.pct < 100),
+    ...snap.progress.phases.filter((ph) => ph.pct >= 100),
+  ];
+  const uniquePhaseNames = Array.from(
+    new Set(sortedAllPhases.map((ph) => ph.name).filter(Boolean)),
+  );
+  const featureOptions = [
+    `<option value="" ${!ui.featureFilter ? 'selected' : ''}>All features</option>`,
+    ...uniquePhaseNames.map(
+      (name) =>
+        `<option value="${escapeHtml(name)}" ${ui.featureFilter === name ? 'selected' : ''}>${escapeHtml(name)}</option>`,
+    ),
+  ].join('');
 
   const planStateBadge = (state?: string): string => {
     if (!state) return '';
@@ -109,13 +136,47 @@ export function renderCockpitHtml(
     }
   };
 
-  const phasesHtml = snap.progress.phases.length
-    ? snap.progress.phases
+  const orderedPhases = [
+    ...snap.progress.phases.filter((ph) => ph.pct < 100),
+    ...snap.progress.phases.filter((ph) => ph.pct >= 100),
+  ].filter((ph) => !feature || matchesFeature(ph.name) || matchesFeature(ph.folder ?? ''));
+
+  const dualSummaryHtml = `
+    <div class="dual-progress">
+      <div style="margin-bottom:6px;">
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">
+          <span>Overall</span>
+          <span class="mono dim">${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill ${snap.progress.overallPct === 100 ? 'green' : ''}" style="width:${snap.progress.overallPct}%"></div>
+        </div>
+      </div>
+      ${
+        snap.progress.mainProgress
+          ? `<div style="margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;">
+                <span class="muted">Main mini-projects</span>
+                <span class="mono dim">${snap.progress.mainProgress.overallPct}% (${snap.progress.mainProgress.ticketsDone}/${snap.progress.mainProgress.ticketsTotal})</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill ${snap.progress.mainProgress.overallPct === 100 ? 'green' : ''}" style="width:${snap.progress.mainProgress.overallPct}%"></div>
+              </div>
+            </div>`
+          : ''
+      }
+    </div>`;
+
+  const phasesHtml = orderedPhases.length
+    ? orderedPhases
         .map((ph) => {
           const barHtml = `
             <div class="progress-track">
               <div class="progress-fill ${ph.pct === 100 ? 'green' : /[1-9]\d*\s+blocked/.test(ph.state ?? '') ? 'amber' : ''}" style="width:${ph.pct}%"></div>
             </div>`;
+          const branchBadge = ph.sourceBranch
+            ? `<div class="dim mono" style="font-size:10px;margin-top:2px;">↳ ${escapeHtml(ph.sourceBranch)}</div>`
+            : '';
           if (ph.tickets && ph.tickets.length > 0) {
             const planKey = escapeHtml(ph.folder ?? ph.name);
             const rows = ph.tickets
@@ -148,6 +209,7 @@ export function renderCockpitHtml(
                     </span>
                   </div>
                   ${barHtml}
+                  ${branchBadge}
                 </summary>
                 <div class="plan-tickets">${rows}</div>
               </details>`;
@@ -159,6 +221,7 @@ export function renderCockpitHtml(
               <span class="mono dim">${ph.pct}%</span>
             </div>
             ${barHtml}
+            ${branchBadge}
           </div>`;
         })
         .join('')
@@ -187,13 +250,15 @@ export function renderCockpitHtml(
         .join('')
     : '<div class="dim" style="font-size:11.5px;">No PRs merged in last 24h</div>';
 
-  const alertsHtml = snap.alerts
-    .map(
-      (a) => `
+  const alertsHtml = filteredAlerts
+    .map((a) => {
+      const fp = a.fingerprint ?? `${a.id}:${a.detail}`;
+      return `
       <div class="alert-strip ${a.severity === 'red' ? 'red' : ''}">
         <span class="mono" style="font-size:11.5px;">[${escapeHtml(a.kind.toUpperCase())}] ${escapeHtml(a.title)} — ${escapeHtml(a.detail)}</span>
-      </div>`,
-    )
+        <button class="btn btn-xs" data-dismiss-alert="${escapeHtml(a.id)}" data-alert-fp="${escapeHtml(fp)}">Dismiss</button>
+      </div>`;
+    })
     .join('');
 
   const needsMeRows = filteredNm.length
@@ -245,7 +310,7 @@ export function renderCockpitHtml(
         .map(
           (pr) => `
           <tr>
-            <td class="mono">#${pr.num}</td>
+            <td class="mono" style="white-space:nowrap;">#${pr.num}</td>
             <td>
               <strong>${escapeHtml(pr.title)}</strong>
               <div class="dim" style="font-size:11px;">${escapeHtml(pr.diff)} · ${escapeHtml(pr.summary)}</div>
@@ -266,15 +331,16 @@ export function renderCockpitHtml(
         .join('')
     : `<tr><td colspan="4" class="dim">${snap.ghAvailable ? 'No open PRs' : 'gh CLI unavailable (degraded mode)'}</td></tr>`;
 
-  const activeAgentCount = snap.agents.filter((ag) => ag.active).length;
-  const agentRows = snap.agents.length
-    ? snap.agents
+  const activeAgentCount = filteredAgents.filter((ag) => ag.active).length;
+  const agentRows = filteredAgents.length
+    ? filteredAgents
         .map(
           (ag) => `
           <tr${ag.active ? '' : ' style="opacity:0.55;"'}>
-            <td>${toolBadge(ag.tool)}<div class="mono dim" style="font-size:10.5px;margin-top:2px;">${escapeHtml(ag.name)}</div></td>
+            <td>${toolBadge(ag.tool)}</td>
             <td>
               <span class="mono">${escapeHtml(ag.ticket)}</span> ${escapeHtml(ag.summary)}
+              ${ag.deepLink ? `<a class="btn btn-xs" style="margin-left:6px;" href="${safeHref(ag.deepLink)}">Chat ↗</a>` : ''}
               <div class="dim mono" style="font-size:10.5px;">${escapeHtml(ag.file)} ${ag.collision ? '<span style="color:var(--red);">⚠</span>' : ''}</div>
             </td>
             <td style="width:110px;">
@@ -290,13 +356,18 @@ export function renderCockpitHtml(
         .join('')
     : '<tr><td colspan="3" class="dim">No active agent sessions detected</td></tr>';
 
+  const selectedBrief = selected
+    ? selected.sessionSummary ||
+      (selected.tool === 'claude' ? 'Claude chat' : 'Antigravity chat')
+    : '';
+
   const terminalHtml = selected
     ? `
       <div class="terminal-head">
         <div style="display:flex;align-items:center;gap:8px;min-width:0;">
           <span class="dot dot-accent"></span>
           ${toolBadge(selected.tool)}
-          <span class="mono">${escapeHtml(selected.sessionId)}</span>
+          <span class="mono">${escapeHtml(selectedBrief)}</span>
           <span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">— ${escapeHtml(selected.title)}</span>
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0;">
@@ -337,9 +408,20 @@ export function renderCockpitHtml(
       <span class="vc-brand">cos://</span>
       <select class="project-select" id="projectSelect" aria-label="Active project">${projectOptions}</select>
       <span class="mono dim" style="font-size:11px;">${escapeHtml(snap.branch)}</span>
+      <select class="project-select" id="harnessFilter" aria-label="Harness filter">
+        <option value="all" ${harness === 'all' ? 'selected' : ''}>All harnesses</option>
+        <option value="claude" ${harness === 'claude' ? 'selected' : ''}>Claude Code</option>
+        <option value="agy" ${harness === 'agy' ? 'selected' : ''}>Antigravity</option>
+      </select>
+      <select class="project-select" id="featureFilter" aria-label="Feature filter">${featureOptions}</select>
       <input id="vcSearch" class="vc-search" type="text" value="${escapeHtml(ui.cmdFilter)}" placeholder="Filter Needs Me &amp; PRs… (press /)" />
       <div class="vc-pills">
-        <span class="badge badge-neutral mono">${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})</span>
+        <span class="badge badge-neutral mono">All ${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})</span>
+        ${
+          snap.progress.mainProgress
+            ? `<span class="badge badge-agy mono">Main ${snap.progress.mainProgress.overallPct}% (${snap.progress.mainProgress.ticketsDone}/${snap.progress.mainProgress.ticketsTotal})</span>`
+            : ''
+        }
         <span class="badge ${snap.telemetry.reworkPct > 20 ? 'badge-amber' : 'badge-green'} mono">${snap.telemetry.reworkPct}% rework</span>
         <span class="mono">${escapeHtml(snap.telemetry.spend24h)}</span>
       </div>
@@ -348,11 +430,8 @@ export function renderCockpitHtml(
     <div class="vc-body">
       <aside class="vc-rail">
         <div>
-          <div class="section-title" style="margin-bottom:6px;">Next 3 Moves</div>
-          ${movesHtml}
-        </div>
-        <div>
           <div class="section-title" style="margin-bottom:6px;">Progress</div>
+          ${dualSummaryHtml}
           ${phasesHtml}
           <div class="dim" style="font-size:10.5px;">Source: ${escapeHtml(snap.progress.sourceOfTruth)}</div>
         </div>
@@ -372,7 +451,10 @@ export function renderCockpitHtml(
         <div>
           <div class="section-head">
             <div class="section-title">Needs Me (${filteredNm.length})</div>
-            <span class="dim">j/k navigate · r reply · / filter</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button class="btn btn-xs" id="restoreAlertsBtn">Restore alerts</button>
+              <span class="dim">j/k navigate · r reply · / filter</span>
+            </div>
           </div>
           <table class="vc-table">
             <thead><tr><th>Type</th><th>Tool</th><th>Ticket</th><th>Question / Escalation</th><th>Age</th><th>Action</th></tr></thead>

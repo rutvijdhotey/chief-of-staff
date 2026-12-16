@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import {
   assertLoopbackDaemonUrl,
+  openChatSession,
   runTerminalCockpit,
   SseEventParser,
 } from '../../src/cli/tui.js';
@@ -472,5 +473,287 @@ describe('runTerminalCockpit', () => {
       }),
     ).rejects.toThrow('TTY raw mode unavailable');
     expect(stdout2.output.endsWith('\x1b[?25h\x1b[?1049l')).toBe(true);
+  });
+
+  it('supports arrow navigation, dismiss alert (d), restore alerts (u), harness filter (h), and Enter openChat', async () => {
+    const stdout = new FakeStdout({ isTTY: true, columns: 130, rows: 34 });
+    const stdin = new FakeStdin();
+    const postCalls: Array<{ url: string; body: unknown }> = [];
+    const openedTargets: Array<{ tool: string; sessionId: string }> = [];
+
+    const snap: ProjectSnapshot = {
+      ...makeSnapshot('Notebound', '/tmp/notebound'),
+      alerts: [
+        {
+          id: 'stale-repo-commits',
+          kind: 'Stale',
+          severity: 'amber',
+          title: 'No commits for 52h',
+          detail: 'Active branch idle',
+          fingerprint: 'stale-commit:2026-12-10T00:00:00Z',
+        },
+      ],
+      needsMe: [
+        {
+          id: 'nm-1',
+          kind: 'Decision',
+          tool: 'claude',
+          sessionId: 'sess-123',
+          sessionName: 'claude-sess123',
+          sessionSummary: 'Siri capture parser',
+          ticket: '03',
+          title: 'Use regex or AST?',
+          age: '3m',
+          updatedAt: '2026-12-15T10:00:00Z',
+          quickReplies: [],
+          logTail: [],
+        },
+      ],
+    };
+
+    const mockFetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        postCalls.push({ url, body: init.body ? JSON.parse(String(init.body)) : {} });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.includes('/api/projects')) {
+        return new Response(JSON.stringify({ projects: ['/tmp/notebound'] }), { status: 200 });
+      }
+      if (url.includes('/api/snapshot')) {
+        return new Response(JSON.stringify(snap), { status: 200 });
+      }
+      // Hold SSE stream open until aborted
+      return new Promise<Response>((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => rej(new Error('Aborted')));
+      });
+    });
+
+    const runPromise = runTerminalCockpit({
+      daemonUrl: 'http://127.0.0.1:4848',
+      token: 'tok',
+      initialRepo: '/tmp/notebound',
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      stdout,
+      stdin,
+      openChat: async (target) => {
+        openedTargets.push({ tool: target.tool, sessionId: target.sessionId });
+        return { ok: true, message: `Opened ${target.sessionId}` };
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('No commits for 52h');
+    });
+
+    // Press d on selected alert (index 0)
+    stdin.emit('data', Buffer.from('d'));
+    await vi.waitFor(() => {
+      expect(postCalls.some((c) => c.url.endsWith('/api/alerts/dismiss'))).toBe(true);
+    });
+
+    // Move down to Needs Me row (index 1) and press Enter to open chat
+    stdin.emit('data', Buffer.from('\x1b[B'));
+    stdin.emit('data', Buffer.from('\r'));
+    await vi.waitFor(() => {
+      expect(openedTargets).toEqual([{ tool: 'claude', sessionId: 'sess-123' }]);
+    });
+
+    // Press u to restore alerts
+    stdin.emit('data', Buffer.from('u'));
+    await vi.waitFor(() => {
+      expect(postCalls.some((c) => c.url.endsWith('/api/alerts/restore-all'))).toBe(true);
+    });
+
+    // Press h to cycle harness filter -> CLAUDE
+    stdin.emit('data', Buffer.from('h'));
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('[CLAUDE]');
+    });
+
+    stdin.emit('data', Buffer.from('q'));
+    await runPromise;
+  });
+
+  it('openChatSession validates sessionId/repoPath and safely passes osascript argv for Claude and opens/copies conversation:// for AGY', async () => {
+    const execCalls: Array<{ cmd: string; args: string[] }> = [];
+    const copied: string[] = [];
+
+    // Reject shell injection in sessionId
+    const badId = await openChatSession(
+      { tool: 'claude', sessionId: 'abc; rm -rf /', repoPath: '/tmp/my repo' },
+      { execFileFn: async (cmd, args) => { execCalls.push({ cmd, args }); } },
+    );
+    expect(badId.ok).toBe(false);
+    expect(execCalls).toHaveLength(0);
+
+    // Reject relative or control-char repoPath
+    const badPath = await openChatSession(
+      { tool: 'claude', sessionId: 'sess-1', repoPath: 'relative/path' },
+      { execFileFn: async (cmd, args) => { execCalls.push({ cmd, args }); } },
+    );
+    expect(badPath.ok).toBe(false);
+    expect(execCalls).toHaveLength(0);
+
+    // Valid Claude session with spaces & single quote in repoPath -> safe argv passing to osascript
+    const okClaude = await openChatSession(
+      { tool: 'claude', sessionId: 'sess_9a4f', repoPath: "/Users/alice/O'Brien Projects/app" },
+      {
+        platform: 'darwin',
+        execFileFn: async (cmd, args) => {
+          execCalls.push({ cmd, args });
+        },
+      },
+    );
+    expect(okClaude.ok).toBe(true);
+    expect(execCalls[0].cmd).toBe('osascript');
+    expect(execCalls[0].args[execCalls[0].args.length - 1]).toBe(
+      "cd '/Users/alice/O'\\''Brien Projects/app' && claude --resume sess_9a4f",
+    );
+
+    // Valid Antigravity session -> opens & copies conversation://
+    const okAgy = await openChatSession(
+      { tool: 'agy', sessionId: 'conv-123', repoPath: '/tmp/app' },
+      {
+        platform: 'darwin',
+        execFileFn: async (cmd, args) => {
+          execCalls.push({ cmd, args });
+        },
+        copyFn: async (text) => {
+          copied.push(text);
+          return true;
+        },
+      },
+    );
+    expect(okAgy.ok).toBe(true);
+    expect(copied).toEqual(['conversation://conv-123']);
+    expect(execCalls[1]).toEqual({ cmd: 'open', args: ['conversation://conv-123'] });
+
+    // Reject undefined/non-string sessionId and handle osascript/open failure with clipboard fallback
+    const undefId = await openChatSession(
+      { tool: 'claude', sessionId: undefined as unknown as string, repoPath: '/tmp/app' },
+      { execFileFn: async () => {} },
+    );
+    expect(undefId.ok).toBe(false);
+
+    const claudeFallback = await openChatSession(
+      { tool: 'claude', sessionId: 'sess-fb', repoPath: '/tmp/app' },
+      {
+        platform: 'darwin',
+        execFileFn: async () => {
+          throw new Error('osascript denied');
+        },
+        copyFn: async () => true,
+      },
+    );
+    expect(claudeFallback.ok).toBe(true);
+    expect(claudeFallback.message).toContain('Copied');
+  });
+
+  it('guards against stale snapshot on [p] switch, handles [f] clearing --feature, surfaces 500 errors, and retries d on 401 rotation', async () => {
+    const stdout = new FakeStdout({ isTTY: true, columns: 120, rows: 30 });
+    const stdin = new FakeStdin();
+    const postCalls: Array<{ url: string; auth: string }> = [];
+    let rotated = false;
+
+    const snapA: ProjectSnapshot = {
+      ...makeSnapshot('ProjA', '/tmp/proj-a'),
+      needsMe: [
+        {
+          id: 'nm-a1',
+          kind: 'Decision',
+          tool: 'agy',
+          sessionId: 'conv-a1',
+          sessionName: 'agy-a1',
+          sessionSummary: 'Task A',
+          ticket: '01',
+          title: 'Proceed?',
+          age: '1m',
+          updatedAt: '2026-12-15T10:00:00Z',
+          quickReplies: [],
+          logTail: [],
+        },
+      ],
+    };
+
+    const mockFetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const auth = new Headers(init?.headers).get('Authorization') ?? '';
+      if (init?.method === 'POST') {
+        postCalls.push({ url, auth });
+        if (url.includes('/api/needs-me/') && auth === 'Bearer old-tok') {
+          return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
+        }
+        if (url.includes('/api/alerts/restore-all')) {
+          return new Response(JSON.stringify({ error: 'Boom' }), { status: 500 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.includes('/api/projects')) {
+        return new Response(JSON.stringify({ projects: ['/tmp/proj-a', '/tmp/proj-b'] }), {
+          status: 200,
+        });
+      }
+      if (url.includes('/api/snapshot') && url.includes('proj-b')) {
+        // Hang proj-b snapshot so we can test pressing d/Enter during switch
+        return new Promise<Response>((_res, rej) => {
+          init?.signal?.addEventListener('abort', () => rej(new Error('Aborted')));
+        });
+      }
+      if (url.includes('/api/snapshot')) {
+        return new Response(JSON.stringify(snapA), { status: 200 });
+      }
+      return new Promise<Response>((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => rej(new Error('Aborted')));
+      });
+    });
+
+    const openChatSpy = vi.fn(async () => ({ ok: true, message: 'opened' }));
+
+    const runPromise = runTerminalCockpit({
+      daemonUrl: 'http://127.0.0.1:4848',
+      token: 'old-tok',
+      initialRepo: '/tmp/proj-a',
+      initialFeature: 'missing-feature',
+      resolveDaemonState: async () => {
+        rotated = true;
+        return { daemonUrl: 'http://127.0.0.1:4848', token: 'new-tok' };
+      },
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      stdout,
+      stdin,
+      openChat: openChatSpy,
+    });
+
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('[missing-feature]');
+    });
+
+    // Press f when phases is empty -> clears --feature filter so Task A becomes visible
+    stdin.emit('data', Buffer.from('f'));
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('Feature filter: ALL');
+    });
+
+    // Press d on Needs Me item -> hits 401 with old-tok, reloads new-tok, succeeds
+    stdin.emit('data', Buffer.from('d'));
+    await vi.waitFor(() => {
+      expect(rotated).toBe(true);
+      expect(postCalls.some((c) => c.url.includes('/api/needs-me/nm-a1/dismiss') && c.auth === 'Bearer new-tok')).toBe(true);
+    });
+
+    // Press u -> HTTP 500 surfaces non-fatal error banner
+    stdin.emit('data', Buffer.from('u'));
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('Action failed (HTTP 500)');
+    });
+
+    // Switch to ProjB (snapshot hangs) -> pressing Enter must NOT launch ProjA's chat in ProjB
+    stdin.emit('data', Buffer.from('p'));
+    stdin.emit('data', Buffer.from('\r'));
+    expect(openChatSpy).not.toHaveBeenCalled();
+
+    stdin.emit('data', Buffer.from('q'));
+    await runPromise;
   });
 });

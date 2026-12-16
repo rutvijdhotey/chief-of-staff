@@ -55,7 +55,8 @@ describe('tracker auto-detector', () => {
     expect(prog.overallPct).toBe(60);
     expect(prog.phases).toHaveLength(2);
 
-    const [alpha, beta] = prog.phases;
+    // Incomplete phase (Beta Plan) sorts ahead of completed phase (Alpha Plan)
+    const [beta, alpha] = prog.phases;
     expect(alpha.name).toBe('Alpha Plan');
     expect(alpha.done).toBe(2);
     expect(alpha.total).toBe(2);
@@ -102,7 +103,122 @@ describe('tracker auto-detector', () => {
     );
 
     const prog = await detectProjectProgress(dir, emptyCtx);
-    expect(prog.phases.map((p) => p.folder)).toEqual(['z-first-tickets', 'a-second-tickets']);
+    // Active/incomplete plan (a-second-tickets) sorts ahead of completed plan (z-first-tickets)
+    expect(prog.phases.map((p) => p.folder)).toEqual(['a-second-tickets', 'z-first-tickets']);
+    // Both plans are in the main roadmap table -> no split needed
+    expect(prog.mainProgress).toBeUndefined();
+  });
+
+  it('computes dual Overall + Main progress bars when repo has Main roadmap plans and Tooling & other plans', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-dual-bars-'));
+    await mkdir(join(dir, 'docs', 'plans', 'identity-tickets'), { recursive: true });
+    await mkdir(join(dir, 'docs', 'plans', 'siri-capture-tickets'), { recursive: true });
+    await mkdir(join(dir, 'docs', 'plans', 'skill-improvements-tickets'), { recursive: true });
+
+    await writeFile(
+      join(dir, 'docs', 'plans', 'README.md'),
+      [
+        '# Plans Roadmap',
+        '',
+        '| # | Plan | Status |',
+        '|---|---|---|',
+        '| 1 | [Identity](identity.md) | Done |',
+        '| 2 | [Siri capture](siri-capture.md) | In progress |',
+      ].join('\n'),
+    );
+
+    await writeFile(
+      join(dir, 'docs', 'plans', 'identity-tickets', 'README.md'),
+      '# Identity — Tickets\n\n| Ticket | Status |\n|---|---|\n| 01: A | Done |\n| 02: B | Done |\n',
+    );
+    await writeFile(
+      join(dir, 'docs', 'plans', 'siri-capture-tickets', 'README.md'),
+      '# Siri capture — Tickets\n\n| Ticket | Status |\n|---|---|\n| 01: A | Done |\n| 02: B | To do |\n',
+    );
+    await writeFile(
+      join(dir, 'docs', 'plans', 'skill-improvements-tickets', 'README.md'),
+      '# Skill improvements — Tickets\n\n| Ticket | Status |\n|---|---|\n| 01: X | Done |\n| 02: Y | Done |\n',
+    );
+
+    const prog = await detectProjectProgress(dir, emptyCtx);
+    // Overall: 5/6 = 83%
+    expect(prog.ticketsDone).toBe(5);
+    expect(prog.ticketsTotal).toBe(6);
+    expect(prog.overallPct).toBe(83);
+    // Main mini-projects only (Identity + Siri capture): 3/4 = 75%
+    expect(prog.mainProgress).toEqual({
+      overallPct: 75,
+      ticketsDone: 3,
+      ticketsTotal: 4,
+    });
+    // Active phase sorts first, completed phases follow in roadmap/group order
+    expect(prog.phases.map((p) => p.folder)).toEqual([
+      'siri-capture-tickets',
+      'identity-tickets',
+      'skill-improvements-tickets',
+    ]);
+    expect(prog.phases[0].group).toBe('main');
+    expect(prog.phases[2].group).toBe('other');
+  });
+
+  it('overlays newer ticket-table progress from an unmerged local feature branch', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-branch-overlay-'));
+    const planDir = join(dir, 'docs', 'plans', 'siri-capture-tickets');
+    await mkdir(planDir, { recursive: true });
+
+    const git = (args: string[]) =>
+      execFileAsync('git', args, {
+        cwd: dir,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'Test',
+          GIT_COMMITTER_EMAIL: 'test@example.com',
+        },
+      });
+
+    await git(['init', '-b', 'v2']);
+    await writeFile(
+      join(planDir, 'README.md'),
+      [
+        '# Siri capture — Tickets',
+        '',
+        '| Ticket | Blocked by | Status |',
+        '|---|---|---|',
+        '| [01: Intent](01.md) | None | To do |',
+        '| [02: Parser](02.md) | 01 | To do |',
+        '| [03: UI](03.md) | 02 | To do |',
+      ].join('\n'),
+    );
+    await git(['add', '.']);
+    await git(['commit', '-m', 'chore: baseline siri tickets']);
+
+    // Create feature branch with 01 & 02 Done
+    await git(['checkout', '-b', 'feat/siri-capture']);
+    await writeFile(
+      join(planDir, 'README.md'),
+      [
+        '# Siri capture — Tickets',
+        '',
+        '| Ticket | Blocked by | Status |',
+        '|---|---|---|',
+        '| [01: Intent](01.md) | None | Done |',
+        '| [02: Parser](02.md) | 01 | Done |',
+        '| [03: UI](03.md) | 02 | To do |',
+      ].join('\n'),
+    );
+    await git(['add', '.']);
+    await git(['commit', '-m', 'feat: complete siri tickets 01 and 02']);
+
+    // Switch back to baseline v2
+    await git(['checkout', 'v2']);
+
+    const prog = await detectProjectProgress(dir, emptyCtx);
+    expect(prog.ticketsDone).toBe(2);
+    expect(prog.ticketsTotal).toBe(3);
+    expect(prog.phases[0].state).toBe('next: 03');
+    expect(prog.phases[0].sourceBranch).toBe('feat/siri-capture');
   });
 
   it('detects README-vs-ticket-file status drift and blocked tickets', async () => {

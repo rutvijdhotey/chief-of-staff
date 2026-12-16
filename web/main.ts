@@ -15,6 +15,8 @@ const ui: CockpitUiState = {
   selectedItemId: null,
   cmdFilter: '',
   mergeConfirmId: null,
+  harnessFilter: 'all',
+  featureFilter: '',
 };
 
 function showToast(msg: string): void {
@@ -137,8 +139,38 @@ function bindEvents(): void {
   sel?.addEventListener('change', () => {
     ui.selectedItemId = null;
     ui.mergeConfirmId = null;
+    ui.featureFilter = '';
     syncRepoUrl(sel.value);
     connectProject(sel.value);
+  });
+
+  const harnessSel = document.getElementById('harnessFilter') as HTMLSelectElement | null;
+  harnessSel?.addEventListener('change', () => {
+    const val = harnessSel.value;
+    ui.harnessFilter = val === 'claude' || val === 'agy' ? val : 'all';
+    render();
+  });
+
+  const featureSel = document.getElementById('featureFilter') as HTMLSelectElement | null;
+  featureSel?.addEventListener('change', () => {
+    ui.featureFilter = featureSel.value;
+    render();
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-dismiss-alert]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      const id = el.getAttribute('data-dismiss-alert');
+      const fingerprint = el.getAttribute('data-alert-fp');
+      if (!id || !fingerprint) return;
+      const res = await apiPost('/api/alerts/dismiss', { id, fingerprint });
+      showToast(res.ok ? 'Dismissed alert' : 'Failed to dismiss alert');
+    });
+  });
+
+  const restoreAlertsBtn = document.getElementById('restoreAlertsBtn');
+  restoreAlertsBtn?.addEventListener('click', async () => {
+    const res = await apiPost('/api/alerts/restore-all', {});
+    showToast(res.ok ? 'Restored dismissed alerts' : 'Failed to restore alerts');
   });
 
   document.querySelectorAll<HTMLElement>('[data-select-nm]').forEach((el) => {

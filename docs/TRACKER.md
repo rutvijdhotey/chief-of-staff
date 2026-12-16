@@ -2,7 +2,7 @@
 
 ## 1. Current phase
 
-**Phase:** v1 + D13/D14 Live on `main` · Building D15 (`feat/docs-progress`)
+**Phase:** v1 + D13/D14/D15 + Dogfood Polish Live on `main` · Ready for Next Slice
 **Next free IDs:** Decision `D16`, Idea `F6`
 
 ## 2. Documents
@@ -31,11 +31,11 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `
 | `docs/plans/d13-and-minors-tickets/README.md` | `main` (merged from `feat/d13-and-minors`) | Done (Tickets 01–04, 37/37 tests passing, security + adversarial reviews passed) | 4/4 Done |
 | `docs/plans/dogfood-polish-tickets/README.md` | `main` (merged from `feat/dogfood-polish`) | Done (Tickets 01–03, 42/42 tests passing, security + adversarial reviews fixed, browser verified) | 3/3 Done |
 | `docs/plans/terminal-cockpit-tickets/README.md` | `main` (merged from `feat/terminal-cockpit`, PR #2) | Done (Tickets 01–02, 58/58 tests passing, security + adversarial reviews fixed, live PTY verified) | 2/2 Done |
-| `docs/plans/docs-progress-tickets/README.md` | `feat/docs-progress` | In review (PR #3 — Tickets 01–03 Done, 70/70 tests passing, security + adversarial reviews fixed, browser + live `cos watch` verified) | 3/3 Done |
+| `docs/plans/docs-progress-tickets/README.md` | `main` (merged from `feat/docs-progress`, PR #3) | Done (Tickets 01–03, 70/70 tests passing, security + adversarial reviews fixed, browser + live `cos watch` verified) | 3/3 Done |
 
 ## 6. Next actions
 
-- [ ] Review and merge PR #3 (`feat/docs-progress` → `main`, https://github.com/rutvijdhotey/chief-of-staff/pull/3), pull `main` + rebuild (`tsc && vite build`), dogfood `cos watch` / `cos open` with the new Project Altitude ticket view, and pick the next slice (handoff: `docs/handoffs/2026-12-13-docs-progress-pr.md`).
+- [ ] Collect any new dogfooding feedback from daily use in Notebound/Claude Code, then pick the next slice from `docs/FUTURE-IDEAS.md` (`F1`–`F5`), ticket via `to-tickets`, and build on a feature branch (handoff: `docs/handoffs/2026-12-13-dogfood-polish-and-next-slice.md`).
 
 ## Changelog
 
@@ -51,3 +51,4 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `
 | 2026-12-13 | Implemented D14 Tickets 01–02 on `feat/terminal-cockpit` (`src/cli/tui-render.ts`, `src/cli/tui.ts`, `src/cli/index.ts`), fixed all 2 security + 6 adversarial review findings, verified 58/58 tests + live PTY `cos watch`, and opened PR #2. |
 | 2026-12-13 | D15: adopted native TS parser for docs.py ticket-table progress and drift/blocked alerts in cos open + cos watch. |
 | 2026-12-13 | Implemented D15 Tickets 01–03 on `feat/docs-progress` (`src/types.ts`, `src/collectors/tracker.ts`, `src/engine/aggregator.ts`, `src/engine/dedup.ts`, `web/render.ts`, `web/main.ts`, `web/styles.css`, `src/cli/tui-render.ts`), fixed all 6 security + 4 adversarial review findings, verified 70/70 tests + `cos open` browser UI + live `cos watch` output, and opened PR. |
+| 2026-12-13 | Merged PR #3 (D15) and shipped 3 dogfooding polish PRs into `main`: PR #4 (10m collision window, active-only agent counts + dimmed `Done` rows, live `update_focus` for active Antigravity sessions), PR #5 (clear `Stop`/stale/superseded Claude hooks, show conversation summary in `NEEDS ME`, rename `ALTITUDE` → `PROGRESS`), and PR #6 (`/learn`: deterministic Antigravity repo ownership from file-tool paths to prevent cross-repo leakage). Rebuilt `/opt/homebrew/bin/cos` on `main` (79/79 tests passing). |

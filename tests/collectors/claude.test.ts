@@ -56,5 +56,20 @@ describe('claude collector', () => {
     const session = parseClaudeJsonl(jsonl, 'sess_trunc', '/tmp/sess_trunc.jsonl');
     expect(session.totalTokens).toBe(600);
     expect(session.parseWarnings).toBe(1);
+    expect(session.summary).toBe('Claude session');
+    expect(session.summary).not.toContain('sess_tru');
+  });
+
+  it('strips XML command wrappers and slash-only lines when building chat brief', () => {
+    const jsonl = JSON.stringify({
+      type: 'user',
+      timestamp: '2026-12-12T10:00:00Z',
+      message: {
+        content: [{ type: 'text', text: '<command-message>/plan</command-message>\nRefactor Siri capture parser' }],
+      },
+    });
+    const session = parseClaudeJsonl(jsonl, 'deadbeef9999', '/tmp/deadbeef9999.jsonl');
+    expect(session.summary).toBe('Refactor Siri capture parser');
+    expect(session.summary).not.toContain('deadbeef');
   });
 });

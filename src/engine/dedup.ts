@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type {
   AlertItem,
@@ -35,6 +35,7 @@ interface DecisionMemoryEntry {
 interface DedupCacheFile {
   restoredIds: string[];
   dismissedIds: string[];
+  dismissedAlerts: Record<string, string>;
   decisionMemory: DecisionMemoryEntry[];
   hashCache: Record<string, { resolved: boolean; reason: string }>;
 }
@@ -42,9 +43,39 @@ interface DedupCacheFile {
 const EMPTY_CACHE: DedupCacheFile = {
   restoredIds: [],
   dismissedIds: [],
+  dismissedAlerts: {},
   decisionMemory: [],
   hashCache: {},
 };
+
+const MAX_DISMISSED_ALERTS = 500;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function normalizeAlertFingerprint(raw: string): string {
+  return String(raw ?? '').trim().slice(0, 512);
+}
+
+export function getAlertFingerprint(alert: AlertItem): string {
+  return normalizeAlertFingerprint(alert.fingerprint ?? `${alert.id}:${alert.detail}`);
+}
+
+function sanitizeDismissedAlerts(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = Object.create(null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= MAX_DISMISSED_ALERTS) break;
+    if (!k || k.length > 256 || FORBIDDEN_KEYS.has(k)) continue;
+    if (typeof v === 'string') {
+      const norm = normalizeAlertFingerprint(v);
+      if (norm) {
+        out[k] = norm;
+        count++;
+      }
+    }
+  }
+  return out;
+}
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'should',
@@ -172,6 +203,7 @@ export class DedupEngine {
   private readonly cachePath: string;
   private readonly llmCompare?: LlmCompareFn;
   private cache: DedupCacheFile | null = null;
+  private loadPromise: Promise<DedupCacheFile> | null = null;
   private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(opts: { cachePath: string; llmCompare?: LlmCompareFn }) {
@@ -181,35 +213,59 @@ export class DedupEngine {
 
   private async loadCache(): Promise<DedupCacheFile> {
     if (this.cache) return this.cache;
+    if (this.loadPromise) return this.loadPromise;
+    this.loadPromise = (async () => {
+      try {
+        const raw = await readFile(this.cachePath, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<DedupCacheFile>;
+        this.cache = {
+          restoredIds: Array.isArray(parsed.restoredIds) ? parsed.restoredIds : [],
+          dismissedIds: Array.isArray(parsed.dismissedIds) ? parsed.dismissedIds : [],
+          dismissedAlerts: sanitizeDismissedAlerts(parsed.dismissedAlerts),
+          decisionMemory: Array.isArray(parsed.decisionMemory) ? parsed.decisionMemory : [],
+          hashCache: parsed.hashCache && typeof parsed.hashCache === 'object' ? parsed.hashCache : {},
+        };
+      } catch {
+        this.cache = {
+          restoredIds: [...EMPTY_CACHE.restoredIds],
+          dismissedIds: [...EMPTY_CACHE.dismissedIds],
+          dismissedAlerts: Object.create(null),
+          decisionMemory: [],
+          hashCache: {},
+        };
+      }
+      return this.cache;
+    })();
     try {
-      const raw = await readFile(this.cachePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<DedupCacheFile>;
-      this.cache = {
-        restoredIds: Array.isArray(parsed.restoredIds) ? parsed.restoredIds : [],
-        dismissedIds: Array.isArray(parsed.dismissedIds) ? parsed.dismissedIds : [],
-        decisionMemory: Array.isArray(parsed.decisionMemory) ? parsed.decisionMemory : [],
-        hashCache: parsed.hashCache && typeof parsed.hashCache === 'object' ? parsed.hashCache : {},
-      };
-    } catch {
-      this.cache = {
-        restoredIds: [...EMPTY_CACHE.restoredIds],
-        dismissedIds: [...EMPTY_CACHE.dismissedIds],
-        decisionMemory: [],
-        hashCache: {},
-      };
+      return await this.loadPromise;
+    } finally {
+      this.loadPromise = null;
     }
-    return this.cache;
+  }
+
+  private async writeCacheAtomic(): Promise<void> {
+    const cache = await this.loadCache();
+    await mkdir(dirname(this.cachePath), { recursive: true, mode: 0o700 });
+    const tmpPath = `${this.cachePath}.${randomBytes(6).toString('hex')}.tmp`;
+    try {
+      await writeFile(tmpPath, JSON.stringify(cache, null, 2), { encoding: 'utf8', mode: 0o600 });
+      await rename(tmpPath, this.cachePath);
+    } catch (err) {
+      await rm(tmpPath, { force: true }).catch(() => {});
+      throw err;
+    }
   }
 
   private async saveCache(): Promise<void> {
-    this.writeQueue = this.writeQueue.then(async () => {
-      const cache = await this.loadCache();
-      await mkdir(dirname(this.cachePath), { recursive: true, mode: 0o700 });
-      const tmpPath = `${this.cachePath}.${randomBytes(6).toString('hex')}.tmp`;
-      await writeFile(tmpPath, JSON.stringify(cache, null, 2), { encoding: 'utf8', mode: 0o600 });
-      await rename(tmpPath, this.cachePath);
-    });
-    await this.writeQueue;
+    const run = this.writeQueue.then(
+      () => this.writeCacheAtomic(),
+      () => this.writeCacheAtomic(),
+    );
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    await run;
   }
 
   async recordUserAnswer(
@@ -249,6 +305,36 @@ export class DedupEngine {
       cache.dismissedIds.push(id);
     }
     await this.saveCache();
+  }
+
+  async dismissAlert(id: string, fingerprint: string): Promise<void> {
+    const cleanId = id.trim();
+    const normFp = normalizeAlertFingerprint(fingerprint);
+    if (!cleanId || cleanId.length > 256 || FORBIDDEN_KEYS.has(cleanId) || !normFp) return;
+    const cache = await this.loadCache();
+    cache.dismissedAlerts[cleanId] = normFp;
+    const keys = Object.keys(cache.dismissedAlerts);
+    if (keys.length > MAX_DISMISSED_ALERTS) {
+      for (const oldKey of keys.slice(0, keys.length - MAX_DISMISSED_ALERTS)) {
+        delete cache.dismissedAlerts[oldKey];
+      }
+    }
+    await this.saveCache();
+  }
+
+  async restoreAllAlerts(): Promise<void> {
+    const cache = await this.loadCache();
+    cache.dismissedAlerts = Object.create(null);
+    await this.saveCache();
+  }
+
+  async filterAlerts(alerts: AlertItem[]): Promise<AlertItem[]> {
+    const cache = await this.loadCache();
+    return alerts.filter((a) => {
+      if (FORBIDDEN_KEYS.has(a.id)) return true;
+      const dismissedFp = cache.dismissedAlerts[a.id];
+      return dismissedFp !== getAlertFingerprint(a);
+    });
   }
 
   async evaluate(input: {

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { RawSession } from '../types.js';
 import {
+  cleanChatBrief,
   extractTicket,
   inferWorkType,
   isEditTool,
@@ -77,11 +78,7 @@ function extractUserRequestText(raw: string): string {
 }
 
 function firstSummaryLine(text: string): string {
-  const line = text
-    .split('\n')
-    .map((l) => l.trim().replace(/^[#*\-\s]+/, ''))
-    .find((l) => l.length > 0);
-  return (line ?? text.trim()).slice(0, 100);
+  return cleanChatBrief(text, 100);
 }
 
 export function parseAntigravityTranscript(
@@ -91,10 +88,10 @@ export function parseAntigravityTranscript(
 ): RawSession | null {
   const normRepo = normalizeRepoPath(repoPath);
   const lines = content.split('\n');
-  let editedInRepo = false;
-  let editedOtherRepo = false;
-  let readInRepo = false;
-  let readOtherRepo = false;
+  let editedInRepoCount = 0;
+  let editedOtherRepoCount = 0;
+  let readInRepoCount = 0;
+  let readOtherRepoCount = 0;
   let sawFirstUserInput = false;
   let firstUserInputMatchesRepo = false;
   let totalTokens = 0;
@@ -167,8 +164,8 @@ export function parseAntigravityTranscript(
       const inRepo = pathWithinRepo(fp, normRepo);
       const isOtherRepo = isAbsolute(fp) && !inRepo && !isSystemConfigPath(fp);
       if (isEditTool(tc.name)) {
-        if (inRepo) editedInRepo = true;
-        else if (isOtherRepo) editedOtherRepo = true;
+        if (inRepo) editedInRepoCount++;
+        else if (isOtherRepo) editedOtherRepoCount++;
         if (!isAbsolute(fp) || inRepo) {
           const norm = normalizeFilePath(fp, normRepo);
           editedSet.add(norm);
@@ -179,8 +176,8 @@ export function parseAntigravityTranscript(
           log.push(`[tool] ${tc.name} ${norm}`);
         }
       } else {
-        if (inRepo) readInRepo = true;
-        else if (isOtherRepo) readOtherRepo = true;
+        if (inRepo) readInRepoCount++;
+        else if (isOtherRepo) readOtherRepoCount++;
         log.push(`[tool] ${tc.name}`);
       }
     }
@@ -314,15 +311,16 @@ export function parseAntigravityTranscript(
     }
   }
 
-  const matchesRepo = editedInRepo
-    ? true
-    : editedOtherRepo
-      ? false
-      : readInRepo
-        ? true
-        : readOtherRepo
-          ? false
-          : firstUserInputMatchesRepo;
+  const matchesRepo =
+    editedInRepoCount > 0 || editedOtherRepoCount > 0
+      ? editedInRepoCount > editedOtherRepoCount ||
+        (editedInRepoCount === editedOtherRepoCount &&
+          (readInRepoCount > readOtherRepoCount ||
+            (readInRepoCount === readOtherRepoCount && firstUserInputMatchesRepo)))
+      : readInRepoCount > 0 || readOtherRepoCount > 0
+        ? readInRepoCount > readOtherRepoCount ||
+          (readInRepoCount === readOtherRepoCount && firstUserInputMatchesRepo)
+        : firstUserInputMatchesRepo;
 
   if (!matchesRepo) return null;
 
@@ -349,7 +347,8 @@ export function parseAntigravityTranscript(
     ticket: ticket ?? 'GENERAL',
     summary:
       (active ? latestFocus || summary : summary || latestFocus) ||
-      (pendingQuestion ? pendingQuestion.slice(0, 80) : `Antigravity ${convId.slice(0, 8)}`),
+      (pendingQuestion ? cleanChatBrief(pendingQuestion, 80) : undefined) ||
+      (editedSet.size > 0 ? `Editing ${[...editedSet][0]}` : 'Antigravity session'),
     workType: inferWorkType(toolNames, Boolean(pendingQuestion)),
     progressPct:
       stepsProgressPct !== undefined ? stepsProgressPct : pendingQuestion ? 70 : active ? 50 : 100,
@@ -491,7 +490,7 @@ export async function collectAntigravitySessions(
         editedFiles: [],
         totalTokens: 0,
         failedToolRuns: 0,
-        summary: meta.summary ?? `Antigravity ${meta.id.slice(0, 8)}`,
+        summary: meta.summary ? cleanChatBrief(meta.summary, 100) : 'Antigravity session',
         ticket: 'GENERAL',
         workType: meta.runState === 'RUN_STATE_RUNNING' ? 'Coding' : 'Planning',
         progressPct: meta.runState === 'RUN_STATE_RUNNING' ? 50 : 100,
