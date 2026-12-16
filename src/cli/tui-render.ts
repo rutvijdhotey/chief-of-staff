@@ -35,6 +35,7 @@ export interface TuiRenderOptions {
   selectedIndex?: number;
   harnessFilter?: HarnessFilter;
   featureFilter?: string;
+  showWorkflow?: boolean;
 }
 
 const SAFE_CONVERSATION_LINK_RE = /^conversation:\/\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -78,6 +79,17 @@ export function filterSnapshotView(
       )
     : snap.progress.phases;
 
+  const workflowProgress = snap.progress.workflowProgress
+    ? {
+        ...snap.progress.workflowProgress,
+        phases: feature
+          ? snap.progress.workflowProgress.phases.filter(
+              (ph) => matchesFeature(ph.name) || matchesFeature(ph.folder ?? ''),
+            )
+          : snap.progress.workflowProgress.phases,
+      }
+    : undefined;
+
   return {
     ...snap,
     needsMe,
@@ -86,6 +98,7 @@ export function filterSnapshotView(
     progress: {
       ...snap.progress,
       phases,
+      workflowProgress,
     },
   };
 }
@@ -335,47 +348,81 @@ function sectionHeader(title: string, width: number, p: Palette): string {
   return p.bold(p.cyan('─' + clean)) + p.dim('─'.repeat(rem));
 }
 
-function renderPulseLines(snap: ProjectSnapshot, width: number, p: Palette): string[] {
+function renderPhaseRow(
+  ph: ProjectSnapshot['progress']['phases'][number],
+  p: Palette,
+  indent = ' ',
+): string[] {
+  const out: string[] = [];
+  const safeName = sanitizeTerminalText(ph.name);
+  const hasBlocked = /[1-9]\d*\s+blocked/.test(ph.state ?? '');
+  const glyph =
+    ph.pct === 100
+      ? p.green('✓')
+      : hasBlocked
+        ? p.red('✗')
+        : ph.current
+          ? p.amber('◐')
+          : p.dim('○');
+  const count = p.dim(`${ph.done}/${ph.total}`);
+  const stateTag =
+    ph.state && ph.state !== 'done'
+      ? ` ${hasBlocked ? p.amber(sanitizeTerminalText(ph.state)) : p.cyan(sanitizeTerminalText(ph.state))}`
+      : '';
+  out.push(`${indent}${glyph} ${safeName} ${count}${stateTag}`);
+  if (ph.sourceBranch) {
+    out.push(p.dim(`${indent}  ↳ ${sanitizeTerminalText(ph.sourceBranch)}`));
+  }
+  return out;
+}
+
+function renderPulseLines(
+  snap: ProjectSnapshot,
+  width: number,
+  p: Palette,
+  showWorkflow = false,
+): string[] {
   const lines: string[] = [];
 
-  // Progress (Overall + optional Main mini-projects sub-bar, active phases on top)
+  // Progress (Main roadmap plans; workflow/side plans shown separately behind [w] toggle)
   lines.push(sectionHeader('PROGRESS', width, p));
   const barWidth = Math.max(4, Math.min(16, width - 22));
   const bar = renderProgressBar(snap.progress.overallPct, barWidth, p);
   lines.push(
     ` ${bar} ${p.bold(`${snap.progress.overallPct}%`)} (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})`,
   );
-  if (snap.progress.mainProgress) {
-    const mp = snap.progress.mainProgress;
-    const subBar = renderProgressBar(mp.overallPct, Math.max(4, barWidth - 4), p);
-    lines.push(
-      ` ${subBar} ${p.cyan('Main')} ${p.bold(`${mp.overallPct}%`)} ${p.dim(`(${mp.ticketsDone}/${mp.ticketsTotal})`)}`,
-    );
-  }
   if (snap.progress.phases.length > 0 && snap.progress.phases.some((ph) => ph.state || ph.tickets)) {
     const orderedPhases = [
       ...snap.progress.phases.filter((ph) => ph.pct < 100),
       ...snap.progress.phases.filter((ph) => ph.pct >= 100),
     ];
     for (const ph of orderedPhases.slice(0, 6)) {
-      const safeName = sanitizeTerminalText(ph.name);
-      const hasBlocked = /[1-9]\d*\s+blocked/.test(ph.state ?? '');
-      const glyph =
-        ph.pct === 100
-          ? p.green('✓')
-          : hasBlocked
-            ? p.red('✗')
-            : ph.current
-              ? p.amber('◐')
-              : p.dim('○');
-      const count = p.dim(`${ph.done}/${ph.total}`);
-      const stateTag =
-        ph.state && ph.state !== 'done'
-          ? ` ${hasBlocked ? p.amber(sanitizeTerminalText(ph.state)) : p.cyan(sanitizeTerminalText(ph.state))}`
-          : '';
-      lines.push(` ${glyph} ${safeName} ${count}${stateTag}`);
-      if (ph.sourceBranch) {
-        lines.push(p.dim(`   ↳ ${sanitizeTerminalText(ph.sourceBranch)}`));
+      lines.push(...renderPhaseRow(ph, p));
+    }
+  }
+  if (snap.progress.workflowProgress) {
+    const wf = snap.progress.workflowProgress;
+    const summaryParts: string[] = [];
+    if (wf.blockedPlans > 0 && wf.activePlans > 0) {
+      summaryParts.push(p.amber(`${wf.blockedPlans} blk`));
+      summaryParts.push(p.cyan(`${wf.activePlans} act`));
+    } else if (wf.blockedPlans > 0) {
+      summaryParts.push(p.amber(`${wf.blockedPlans} blocked`));
+    } else if (wf.activePlans > 0) {
+      summaryParts.push(p.cyan(`${wf.activePlans} active`));
+    }
+    const detail = summaryParts.length > 0 ? ` (${summaryParts.join(', ')})` : '';
+    const caret = showWorkflow ? '▾' : '▸';
+    lines.push(
+      ` ${p.dim(`${caret} Side ${wf.ticketsDone}/${wf.ticketsTotal}`)}${detail} ${p.dim('[w]')}`,
+    );
+    if (showWorkflow) {
+      const orderedWf = [
+        ...wf.phases.filter((ph) => ph.pct < 100),
+        ...wf.phases.filter((ph) => ph.pct >= 100),
+      ];
+      for (const ph of orderedWf.slice(0, 6)) {
+        lines.push(...renderPhaseRow(ph, p, '   '));
       }
     }
   }
@@ -643,11 +690,12 @@ export function renderCockpit(rawSnapshot: ProjectSnapshot, opts: TuiRenderOptio
   }
 
   // Body
+  const showWorkflow = Boolean(opts.showWorkflow);
   let bodyLines: string[];
   if (width >= 110) {
     const leftWidth = Math.min(40, Math.max(32, Math.floor(width * 0.32)));
     const rightWidth = width - leftWidth - 3; // " │ "
-    const leftLines = renderPulseLines(snapshot, leftWidth, p);
+    const leftLines = renderPulseLines(snapshot, leftWidth, p, showWorkflow);
     const rightLines = renderMainLines(snapshot, rightWidth, p, hyperlinks, opts.selectedIndex);
     const totalRows = Math.max(leftLines.length, rightLines.length);
     const sep = p.dim(' │ ');
@@ -658,15 +706,16 @@ export function renderCockpit(rawSnapshot: ProjectSnapshot, opts: TuiRenderOptio
       bodyLines.push(truncateAnsi(`${l}${sep}${r}`, width));
     }
   } else {
-    const pulse = renderPulseLines(snapshot, width, p);
+    const pulse = renderPulseLines(snapshot, width, p, showWorkflow);
     const main = renderMainLines(snapshot, width, p, hyperlinks, opts.selectedIndex);
     bodyLines = [...pulse, '', ...main];
   }
 
   // Footer
   const footerSep = p.dim('─'.repeat(width));
+  const wfKey = snapshot.progress.workflowProgress ? `  ${p.bold('[w]')} side` : '';
   const footerText = truncateAnsi(
-    ` ${p.bold('[↑/↓]')} select  ${p.bold('[↵]')} open  ${p.bold('[d]')} dismiss  ${p.bold('[u]')} restore  ${p.bold('[h]')} harness  ${p.bold('[f]')} feature  ${p.bold('[p]')} proj  ${p.bold('[o]')} web  ${p.bold('[r]')} refresh  ${p.bold('[q]')} quit`,
+    ` ${p.bold('[↑/↓]')} select  ${p.bold('[↵]')} open  ${p.bold('[d]')} dismiss  ${p.bold('[u]')} restore  ${p.bold('[h]')} harness  ${p.bold('[f]')} feature${wfKey}  ${p.bold('[p]')} proj  ${p.bold('[o]')} web  ${p.bold('[r]')} refresh  ${p.bold('[q]')} quit`,
     width,
   );
 

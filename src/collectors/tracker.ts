@@ -599,38 +599,62 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
     });
   }
 
-  // Sort active/incomplete phases ahead of completed phases while preserving relative order
-  const sortedPhases = [
-    ...phases.filter((p) => p.pct < 100),
-    ...phases.filter((p) => p.pct >= 100),
+  // Sort helper: incomplete phases ahead of completed phases while preserving relative order
+  const sortActiveFirst = (list: PhaseProgress[]): PhaseProgress[] => [
+    ...list.filter((p) => p.pct < 100),
+    ...list.filter((p) => p.pct >= 100),
   ];
 
-  const activeIdx = sortedPhases.findIndex((p) => p.pct < 100);
-  if (activeIdx >= 0) {
-    sortedPhases[activeIdx].current = true;
-  } else if (sortedPhases.length > 0) {
-    sortedPhases[sortedPhases.length - 1].current = true;
-  }
+  const markCurrent = (list: PhaseProgress[]): void => {
+    const idx = list.findIndex((p) => p.pct < 100);
+    if (idx >= 0) {
+      list[idx].current = true;
+    } else if (list.length > 0) {
+      list[list.length - 1].current = true;
+    }
+  };
 
-  // Dual progress bar: compute Main mini-projects summary when both main and other groups exist
-  const mainPhases = sortedPhases.filter((p) => p.group === 'main');
-  const otherPhases = sortedPhases.filter((p) => p.group === 'other');
-  let mainProgress: ProjectProgress['mainProgress'];
+  // Separate Main roadmap plans from non-roadmap workflow/side plans when both groups exist
+  const mainPhases = sortActiveFirst(phases.filter((p) => p.group === 'main'));
+  const otherPhases = sortActiveFirst(phases.filter((p) => p.group === 'other'));
+
   if (mainPhases.length > 0 && otherPhases.length > 0) {
+    markCurrent(mainPhases);
+    markCurrent(otherPhases);
     const mainDone = mainPhases.reduce((acc, p) => acc + p.done, 0);
     const mainTotal = mainPhases.reduce((acc, p) => acc + p.total, 0);
-    mainProgress = {
+    const otherDone = otherPhases.reduce((acc, p) => acc + p.done, 0);
+    const otherTotal = otherPhases.reduce((acc, p) => acc + p.total, 0);
+    const blockedPlans = otherPhases.filter((p) => /[1-9]\d*\s+blocked/.test(p.state ?? '')).length;
+    const activePlans = otherPhases.filter(
+      (p) => p.pct < 100 && !/[1-9]\d*\s+blocked/.test(p.state ?? ''),
+    ).length;
+
+    return {
       overallPct: mainTotal > 0 ? Math.round((mainDone / mainTotal) * 100) : 0,
       ticketsDone: mainDone,
       ticketsTotal: mainTotal,
+      workflowProgress: {
+        overallPct: otherTotal > 0 ? Math.round((otherDone / otherTotal) * 100) : 0,
+        ticketsDone: otherDone,
+        ticketsTotal: otherTotal,
+        activePlans,
+        blockedPlans,
+        phases: otherPhases,
+      },
+      sourceOfTruth: 'docs/plans/*-tickets',
+      phases: mainPhases,
+      alerts,
     };
   }
+
+  const sortedPhases = sortActiveFirst(phases);
+  markCurrent(sortedPhases);
 
   return {
     overallPct: totalTickets > 0 ? Math.round((totalDone / totalTickets) * 100) : 0,
     ticketsDone: totalDone,
     ticketsTotal: totalTickets,
-    mainProgress,
     sourceOfTruth: 'docs/plans/*-tickets',
     phases: sortedPhases,
     alerts,

@@ -399,10 +399,19 @@ describe('Variant C web UI renderer', () => {
       alerts: [],
       moves: [],
       progress: {
-        overallPct: 88,
-        ticketsDone: 71,
-        ticketsTotal: 81,
-        mainProgress: { overallPct: 85, ticketsDone: 57, ticketsTotal: 67 },
+        overallPct: 85,
+        ticketsDone: 57,
+        ticketsTotal: 67,
+        workflowProgress: {
+          overallPct: 50,
+          ticketsDone: 7,
+          ticketsTotal: 14,
+          activePlans: 2,
+          blockedPlans: 1,
+          phases: [
+            { name: 'Screen fixes', done: 1, total: 2, pct: 50, state: '1 blocked', group: 'other' },
+          ],
+        },
         sourceOfTruth: 'docs/plans/*-tickets',
         phases: [
           { name: 'Identity', done: 13, total: 13, pct: 100, state: 'done', group: 'main' },
@@ -438,9 +447,11 @@ describe('Variant C web UI renderer', () => {
       mergeConfirmId: null,
       harnessFilter: 'all',
     });
-    expect(htmlAll).toContain('All 88% (71/81)');
     expect(htmlAll).toContain('Main 85% (57/67)');
-    expect(htmlAll).toContain('Main mini-projects');
+    expect(htmlAll).toContain('Workflow 7/14');
+    expect(htmlAll).toContain('Main roadmap');
+    expect(htmlAll).toContain('Workflow &amp; Side Plans');
+    expect(htmlAll).toContain('data-plan-key="__workflow__"');
     expect(htmlAll).toContain('↳ feat/siri-capture');
     expect(htmlAll.indexOf('Siri capture')).toBeLessThan(htmlAll.indexOf('Identity'));
 

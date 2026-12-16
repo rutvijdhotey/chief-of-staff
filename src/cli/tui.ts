@@ -363,6 +363,7 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
   let selectedIndex = 0;
   let harnessFilter: HarnessFilter = opts.initialHarness ?? 'all';
   let featureFilter: string | undefined = opts.initialFeature?.trim() || undefined;
+  let showWorkflow = false;
   let generation = 0;
   let closing = false;
   let enteredAltScreen = false;
@@ -421,6 +422,7 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
           selectedIndex: items.length > 0 ? selectedIndex : undefined,
           harnessFilter,
           featureFilter,
+          showWorkflow,
         })
       : renderConnectingScreen(projects[activeIndex] ?? opts.initialRepo, {
           width,
@@ -812,11 +814,22 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
       renderFrame();
       return;
     }
+    if (key === 'w' || key === 'W') {
+      if (currentSnapshot?.progress.workflowProgress) {
+        showWorkflow = !showWorkflow;
+        statusMessage = showWorkflow
+          ? 'Workflow/side plans: SHOWN'
+          : 'Workflow/side plans: HIDDEN';
+        renderFrame();
+      }
+      return;
+    }
     if (key === 'p' || key === 'P') {
       if (projects.length > 1) {
         activeIndex = (activeIndex + 1) % projects.length;
         selectedIndex = 0;
         featureFilter = undefined;
+        showWorkflow = false;
         statusMessage = undefined;
         switchToRepo();
       }
