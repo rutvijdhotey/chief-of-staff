@@ -1,6 +1,6 @@
 # 05: Browser Cockpit parity: dual progress pills, brief-only rows, filters & alert dismiss
 
-**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** D9, D13, D15 · **Status:** To do
+**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** D9, D13, D15 · **Status:** Done
 **Blocked by:** 01, 02, 03
 **Needs Rutvij:** No
 
