@@ -207,13 +207,20 @@ export function buildAgentTasks(
       name: s.name,
       tool: s.tool,
       ticket: s.ticket ?? 'GENERAL',
-      summary: s.summary ?? s.name,
+      summary:
+        s.summary ||
+        (s.editedFiles.length > 0
+          ? `Editing ${s.editedFiles[0]}`
+          : s.tool === 'claude'
+            ? 'Claude session'
+            : 'Antigravity session'),
       file: activeFile,
       collision,
       active: s.active,
       workType: s.workType ?? (s.pendingQuestion ? 'Blocked' : s.active ? 'Coding' : 'Reviewing'),
       progressPct: s.progressPct ?? (s.pendingQuestion ? 70 : s.active ? 50 : 100),
       updatedAt: s.updatedAt,
+      deepLink: s.deepLink,
     };
   });
 }

@@ -1,6 +1,6 @@
 # 01: Accurate Antigravity repo attribution & human-readable chat briefs
 
-**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** D11, D14 · **Status:** To do
+**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** D11, D14 · **Status:** Done
 **Blocked by:** None
 **Needs Rutvij:** No
 

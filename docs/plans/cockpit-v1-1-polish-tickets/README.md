@@ -5,7 +5,7 @@ Commit tag: `v11`
 
 | Ticket | Blocked by | Status |
 |---|---|---|
-| [01: Accurate Antigravity repo attribution & human-readable chat briefs](./01-antigravity-attribution-and-briefs.md) | None | To do |
+| [01: Accurate Antigravity repo attribution & human-readable chat briefs](./01-antigravity-attribution-and-briefs.md) | None | Done |
 | [02: Multi-branch/worktree ticket overlay, active-first phase sort & dual progress bars](./02-branch-progress-sort-and-dual-bars.md) | None | To do |
 | [03: Persistent fingerprint-based alert dismissal API](./03-alert-dismissal-api.md) | None | To do |
 | [04: Interactive Terminal TUI: filters, arrow nav, dismiss, open chat & layout polish](./04-interactive-tui-cockpit.md) | 01, 02, 03 | To do |

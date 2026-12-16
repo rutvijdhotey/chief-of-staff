@@ -39,6 +39,7 @@ describe('rework & collision engine', () => {
 
     const agents = buildAgentTasks([s1, s2], collidingFiles);
     expect(agents.every((a) => a.collision)).toBe(true);
+    expect(agents[0].summary).toBe('Editing src/sync/resolver.ts');
   });
 
   it('ignores non-overlapping historical file edits across active sessions and excludes inactive sessions from collision badges', () => {

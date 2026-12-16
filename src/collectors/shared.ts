@@ -31,6 +31,18 @@ export function isEditTool(toolName: string): boolean {
   return /edit|write|replace/i.test(toolName);
 }
 
+export function cleanChatBrief(text: string, maxLen = 100): string {
+  const withoutTags = String(text ?? '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\r/g, '');
+  const lines = withoutTags
+    .split('\n')
+    .map((l) => l.trim().replace(/^[#*\-\s]+/, '').replace(/\s+/g, ' ').trim())
+    .filter((l) => l.length > 0);
+  const meaningful = lines.find((l) => !/^\/[a-z0-9_-]+$/i.test(l)) ?? lines[0] ?? '';
+  return meaningful.slice(0, maxLen).trim();
+}
+
 export function inferWorkType(toolNames: string[], hasPendingQuestion: boolean): WorkType {
   if (hasPendingQuestion) return 'Blocked';
   const last = toolNames[toolNames.length - 1]?.toLowerCase() ?? '';

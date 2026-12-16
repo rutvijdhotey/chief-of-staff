@@ -81,6 +81,7 @@ export interface AgentTask {
   workType: WorkType;
   progressPct: number;
   updatedAt: string;
+  deepLink?: string;
 }
 
 export interface ThrashCallout {
