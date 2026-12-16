@@ -310,7 +310,7 @@ export function renderCockpitHtml(
         .map(
           (pr) => `
           <tr>
-            <td class="mono">#${pr.num}</td>
+            <td class="mono" style="white-space:nowrap;">#${pr.num}</td>
             <td>
               <strong>${escapeHtml(pr.title)}</strong>
               <div class="dim" style="font-size:11px;">${escapeHtml(pr.diff)} · ${escapeHtml(pr.summary)}</div>

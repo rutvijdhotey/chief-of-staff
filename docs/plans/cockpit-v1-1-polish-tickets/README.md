@@ -10,4 +10,4 @@ Commit tag: `v11`
 | [03: Persistent fingerprint-based alert dismissal API](./03-alert-dismissal-api.md) | None | Done |
 | [04: Interactive Terminal TUI: filters, arrow nav, dismiss, open chat & layout polish](./04-interactive-tui-cockpit.md) | 01, 02, 03 | Done |
 | [05: Browser Cockpit parity: dual progress pills, brief-only rows, filters & alert dismiss](./05-web-cockpit-parity.md) | 01, 02, 03 | Done |
-| [06: GitHub README.md with screenshot and architecture diagram](./06-readme-screenshot-and-architecture.md) | 04, 05 | To do |
+| [06: GitHub README.md with screenshot and architecture diagram](./06-readme-screenshot-and-architecture.md) | 04, 05 | Done |

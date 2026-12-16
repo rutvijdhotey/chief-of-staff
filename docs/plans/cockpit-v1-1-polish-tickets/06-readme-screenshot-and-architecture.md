@@ -1,6 +1,6 @@
 # 06: GitHub README.md with screenshot and architecture diagram
 
-**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** None · **Status:** To do
+**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** None · **Status:** Done
 **Blocked by:** 04, 05
 **Needs Rutvij:** No
 
