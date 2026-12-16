@@ -369,13 +369,37 @@ describe('tui-render', () => {
     expect(doneLine).not.toContain('\x1b[33m');
   });
 
-  it('displays conversation summary on NEEDS ME rows, hides raw hashes, renders dual Overall+Main bars, and supports conversation:// OSC-8 links', () => {
+  it('displays conversation summary on NEEDS ME rows, hides raw hashes, separates workflow/side plans behind [w] toggle, and supports conversation:// OSC-8 links', () => {
     const snap = makeSnapshot({
       progress: {
-        overallPct: 88,
-        ticketsDone: 71,
-        ticketsTotal: 81,
-        mainProgress: { overallPct: 85, ticketsDone: 57, ticketsTotal: 67 },
+        overallPct: 85,
+        ticketsDone: 57,
+        ticketsTotal: 67,
+        workflowProgress: {
+          overallPct: 50,
+          ticketsDone: 7,
+          ticketsTotal: 14,
+          activePlans: 2,
+          blockedPlans: 1,
+          phases: [
+            {
+              name: 'Screen fixes',
+              pct: 50,
+              done: 1,
+              total: 2,
+              state: '1 blocked',
+              group: 'other',
+            },
+            {
+              name: 'Chat size',
+              pct: 0,
+              done: 0,
+              total: 1,
+              state: '1 in progress',
+              group: 'other',
+            },
+          ],
+        },
         sourceOfTruth: 'docs/plans/*-tickets',
         phases: [
           { name: 'Identity', pct: 100, done: 13, total: 13, state: 'done', group: 'main' },
@@ -429,7 +453,11 @@ describe('tui-render', () => {
       selectedIndex: 0,
       harnessFilter: 'all',
     });
-    expect(out).toContain('Main 85% (57/67)');
+    expect(out).toContain('85% (57/67)');
+    expect(out).toContain('▸ Side 7/14 (1 blk, 2 act) [w]');
+    expect(out).toContain('[w] side');
+    // Collapsed by default: workflow phase rows are hidden until [w] is toggled
+    expect(out).not.toContain('Screen fixes 1/2');
     expect(out).toContain('↳ feat/siri-capture');
     // Active phase (Siri capture) appears above completed phase (Identity)
     expect(out.indexOf('Siri capture')).toBeLessThan(out.indexOf('Identity'));
@@ -437,6 +465,17 @@ describe('tui-render', () => {
     expect(out).not.toContain('agy-9fc224d0');
     expect(out).not.toContain('claude-c2fda56f');
     expect(out).toContain('▸ ');
+
+    // Expanded when showWorkflow is true
+    const expanded = renderCockpit(snap, {
+      width: 140,
+      height: 34,
+      noColor: true,
+      showWorkflow: true,
+    });
+    expect(expanded).toContain('▾ Side 7/14 (1 blk, 2 act) [w]');
+    expect(expanded).toContain('Screen fixes 1/2 1 blocked');
+    expect(expanded).toContain('Chat size 0/1 1 in progress');
 
     // OSC-8 allows validated conversation:// links and rejects unsafe schemes
     expect(osc8Link('conversation://conv-abc123', 'Chat', true)).toBe(

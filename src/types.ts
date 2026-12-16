@@ -139,17 +139,20 @@ export interface PhaseProgress {
   sourceBranch?: string;
 }
 
-export interface ProgressSummary {
+export interface WorkflowProgress {
   overallPct: number;
   ticketsDone: number;
   ticketsTotal: number;
+  activePlans: number;
+  blockedPlans: number;
+  phases: PhaseProgress[];
 }
 
 export interface ProjectProgress {
   overallPct: number;
   ticketsDone: number;
   ticketsTotal: number;
-  mainProgress?: ProgressSummary;
+  workflowProgress?: WorkflowProgress;
   sourceOfTruth: string;
   paceEta?: string;
   phases: PhaseProgress[];

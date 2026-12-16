@@ -141,91 +141,113 @@ export function renderCockpitHtml(
     ...snap.progress.phases.filter((ph) => ph.pct >= 100),
   ].filter((ph) => !feature || matchesFeature(ph.name) || matchesFeature(ph.folder ?? ''));
 
-  const dualSummaryHtml = `
+  const renderPhaseCard = (ph: ProjectSnapshot['progress']['phases'][number]): string => {
+    const barHtml = `
+      <div class="progress-track">
+        <div class="progress-fill ${ph.pct === 100 ? 'green' : /[1-9]\d*\s+blocked/.test(ph.state ?? '') ? 'amber' : ''}" style="width:${ph.pct}%"></div>
+      </div>`;
+    const branchBadge = ph.sourceBranch
+      ? `<div class="dim mono" style="font-size:10px;margin-top:2px;">↳ ${escapeHtml(ph.sourceBranch)}</div>`
+      : '';
+    if (ph.tickets && ph.tickets.length > 0) {
+      const planKey = escapeHtml(ph.folder ?? ph.name);
+      const rows = ph.tickets
+        .map((t) => {
+          const { glyph, cls } = ticketGlyph(t.state);
+          const num = String(t.num).padStart(2, '0');
+          const readyPill = t.ready
+            ? '<span class="ticket-ready mono">ready</span>'
+            : '';
+          const refHtml = t.ref
+            ? `<span class="dim mono" style="font-size:10px;"> (${escapeHtml(t.ref)})</span>`
+            : '';
+          return `
+            <div class="ticket-row">
+              <span class="ticket-glyph ${cls} mono">${glyph}</span>
+              <span class="mono dim" style="font-size:10.5px;">${num}</span>
+              <span class="ticket-title">${escapeHtml(t.title)}${refHtml}</span>
+              ${readyPill}
+            </div>`;
+        })
+        .join('');
+      return `
+        <details class="plan-details" data-plan-key="${planKey}">
+          <summary class="plan-summary">
+            <div class="plan-head">
+              <span class="plan-name ${ph.current ? '' : 'muted'}">${escapeHtml(ph.name)}</span>
+              <span class="plan-meta">
+                ${planStateBadge(ph.state)}
+                <span class="mono dim">${ph.done}/${ph.total}</span>
+              </span>
+            </div>
+            ${barHtml}
+            ${branchBadge}
+          </summary>
+          <div class="plan-tickets">${rows}</div>
+        </details>`;
+    }
+    return `
+    <div style="margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">
+        <span class="${ph.current ? '' : 'muted'}">${escapeHtml(ph.name)}</span>
+        <span class="mono dim">${ph.pct}%</span>
+      </div>
+      ${barHtml}
+      ${branchBadge}
+    </div>`;
+  };
+
+  const summaryHtml = `
     <div class="dual-progress">
-      <div style="margin-bottom:6px;">
+      <div style="margin-bottom:8px;">
         <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">
-          <span>Overall</span>
+          <span>${snap.progress.workflowProgress ? 'Main roadmap' : 'Overall'}</span>
           <span class="mono dim">${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})</span>
         </div>
         <div class="progress-track">
           <div class="progress-fill ${snap.progress.overallPct === 100 ? 'green' : ''}" style="width:${snap.progress.overallPct}%"></div>
         </div>
       </div>
-      ${
-        snap.progress.mainProgress
-          ? `<div style="margin-bottom:8px;">
-              <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;">
-                <span class="muted">Main mini-projects</span>
-                <span class="mono dim">${snap.progress.mainProgress.overallPct}% (${snap.progress.mainProgress.ticketsDone}/${snap.progress.mainProgress.ticketsTotal})</span>
-              </div>
-              <div class="progress-track">
-                <div class="progress-fill ${snap.progress.mainProgress.overallPct === 100 ? 'green' : ''}" style="width:${snap.progress.mainProgress.overallPct}%"></div>
-              </div>
-            </div>`
-          : ''
-      }
     </div>`;
 
   const phasesHtml = orderedPhases.length
-    ? orderedPhases
-        .map((ph) => {
-          const barHtml = `
-            <div class="progress-track">
-              <div class="progress-fill ${ph.pct === 100 ? 'green' : /[1-9]\d*\s+blocked/.test(ph.state ?? '') ? 'amber' : ''}" style="width:${ph.pct}%"></div>
-            </div>`;
-          const branchBadge = ph.sourceBranch
-            ? `<div class="dim mono" style="font-size:10px;margin-top:2px;">↳ ${escapeHtml(ph.sourceBranch)}</div>`
-            : '';
-          if (ph.tickets && ph.tickets.length > 0) {
-            const planKey = escapeHtml(ph.folder ?? ph.name);
-            const rows = ph.tickets
-              .map((t) => {
-                const { glyph, cls } = ticketGlyph(t.state);
-                const num = String(t.num).padStart(2, '0');
-                const readyPill = t.ready
-                  ? '<span class="ticket-ready mono">ready</span>'
-                  : '';
-                const refHtml = t.ref
-                  ? `<span class="dim mono" style="font-size:10px;"> (${escapeHtml(t.ref)})</span>`
-                  : '';
-                return `
-                  <div class="ticket-row">
-                    <span class="ticket-glyph ${cls} mono">${glyph}</span>
-                    <span class="mono dim" style="font-size:10.5px;">${num}</span>
-                    <span class="ticket-title">${escapeHtml(t.title)}${refHtml}</span>
-                    ${readyPill}
-                  </div>`;
-              })
-              .join('');
-            return `
-              <details class="plan-details" data-plan-key="${planKey}">
-                <summary class="plan-summary">
-                  <div class="plan-head">
-                    <span class="plan-name ${ph.current ? '' : 'muted'}">${escapeHtml(ph.name)}</span>
-                    <span class="plan-meta">
-                      ${planStateBadge(ph.state)}
-                      <span class="mono dim">${ph.done}/${ph.total}</span>
-                    </span>
-                  </div>
-                  ${barHtml}
-                  ${branchBadge}
-                </summary>
-                <div class="plan-tickets">${rows}</div>
-              </details>`;
-          }
-          return `
-          <div style="margin-bottom:8px;">
-            <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;">
-              <span class="${ph.current ? '' : 'muted'}">${escapeHtml(ph.name)}</span>
-              <span class="mono dim">${ph.pct}%</span>
-            </div>
-            ${barHtml}
-            ${branchBadge}
-          </div>`;
-        })
-        .join('')
+    ? orderedPhases.map(renderPhaseCard).join('')
     : '<div class="dim" style="font-size:11.5px;">No tracked phases yet</div>';
+
+  const workflowHtml = (() => {
+    const wf = snap.progress.workflowProgress;
+    if (!wf) return '';
+    const orderedWf = [
+      ...wf.phases.filter((ph) => ph.pct < 100),
+      ...wf.phases.filter((ph) => ph.pct >= 100),
+    ].filter((ph) => !feature || matchesFeature(ph.name) || matchesFeature(ph.folder ?? ''));
+    const wfBadges: string[] = [];
+    if (wf.blockedPlans > 0) {
+      wfBadges.push(`<span class="badge badge-amber mono plan-state">${wf.blockedPlans} blocked</span>`);
+    }
+    if (wf.activePlans > 0) {
+      wfBadges.push(`<span class="badge badge-neutral mono plan-state" style="color:var(--accent);">${wf.activePlans} active</span>`);
+    }
+    const wfCards = orderedWf.length
+      ? orderedWf.map(renderPhaseCard).join('')
+      : '<div class="dim" style="font-size:11px;">No matching workflow plans</div>';
+    return `
+      <details class="plan-details workflow-details" data-plan-key="__workflow__" style="margin-top:8px;border-top:1px solid var(--border);padding-top:6px;">
+        <summary class="plan-summary">
+          <div class="plan-head">
+            <span class="plan-name muted">Workflow &amp; Side Plans</span>
+            <span class="plan-meta">
+              ${wfBadges.join('')}
+              <span class="mono dim">${wf.ticketsDone}/${wf.ticketsTotal}</span>
+            </span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill ${wf.overallPct === 100 ? 'green' : wf.blockedPlans > 0 ? 'amber' : ''}" style="width:${wf.overallPct}%"></div>
+          </div>
+        </summary>
+        <div class="workflow-phases" style="padding-left:6px;margin-top:6px;">${wfCards}</div>
+      </details>`;
+  })();
 
   const thrashHtml = snap.telemetry.thrashCallouts.length
     ? snap.telemetry.thrashCallouts
@@ -416,10 +438,10 @@ export function renderCockpitHtml(
       <select class="project-select" id="featureFilter" aria-label="Feature filter">${featureOptions}</select>
       <input id="vcSearch" class="vc-search" type="text" value="${escapeHtml(ui.cmdFilter)}" placeholder="Filter Needs Me &amp; PRs… (press /)" />
       <div class="vc-pills">
-        <span class="badge badge-neutral mono">All ${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})</span>
+        <span class="badge badge-agy mono">${snap.progress.workflowProgress ? 'Main' : 'Progress'} ${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal})</span>
         ${
-          snap.progress.mainProgress
-            ? `<span class="badge badge-agy mono">Main ${snap.progress.mainProgress.overallPct}% (${snap.progress.mainProgress.ticketsDone}/${snap.progress.mainProgress.ticketsTotal})</span>`
+          snap.progress.workflowProgress
+            ? `<span class="badge badge-neutral mono">Workflow ${snap.progress.workflowProgress.ticketsDone}/${snap.progress.workflowProgress.ticketsTotal}</span>`
             : ''
         }
         <span class="badge ${snap.telemetry.reworkPct > 20 ? 'badge-amber' : 'badge-green'} mono">${snap.telemetry.reworkPct}% rework</span>
@@ -431,9 +453,10 @@ export function renderCockpitHtml(
       <aside class="vc-rail">
         <div>
           <div class="section-title" style="margin-bottom:6px;">Progress</div>
-          ${dualSummaryHtml}
+          ${summaryHtml}
           ${phasesHtml}
-          <div class="dim" style="font-size:10.5px;">Source: ${escapeHtml(snap.progress.sourceOfTruth)}</div>
+          ${workflowHtml}
+          <div class="dim" style="font-size:10.5px;margin-top:6px;">Source: ${escapeHtml(snap.progress.sourceOfTruth)}</div>
         </div>
         <div>
           <div class="section-title" style="margin-bottom:6px;">Thrash &amp; Burn</div>

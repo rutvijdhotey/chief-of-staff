@@ -105,15 +105,16 @@ describe('tracker auto-detector', () => {
     const prog = await detectProjectProgress(dir, emptyCtx);
     // Active/incomplete plan (a-second-tickets) sorts ahead of completed plan (z-first-tickets)
     expect(prog.phases.map((p) => p.folder)).toEqual(['a-second-tickets', 'z-first-tickets']);
-    // Both plans are in the main roadmap table -> no split needed
-    expect(prog.mainProgress).toBeUndefined();
+    // Both plans are in the main roadmap table -> no workflow split needed
+    expect(prog.workflowProgress).toBeUndefined();
   });
 
-  it('computes dual Overall + Main progress bars when repo has Main roadmap plans and Tooling & other plans', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'cos-dual-bars-'));
+  it('keeps main roadmap plans in primary progress and separates workflow/side plans into workflowProgress', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-workflow-split-'));
     await mkdir(join(dir, 'docs', 'plans', 'identity-tickets'), { recursive: true });
     await mkdir(join(dir, 'docs', 'plans', 'siri-capture-tickets'), { recursive: true });
     await mkdir(join(dir, 'docs', 'plans', 'skill-improvements-tickets'), { recursive: true });
+    await mkdir(join(dir, 'docs', 'plans', 'screen-fixes-tickets'), { recursive: true });
 
     await writeFile(
       join(dir, 'docs', 'plans', 'README.md'),
@@ -137,28 +138,36 @@ describe('tracker auto-detector', () => {
     );
     await writeFile(
       join(dir, 'docs', 'plans', 'skill-improvements-tickets', 'README.md'),
-      '# Skill improvements — Tickets\n\n| Ticket | Status |\n|---|---|\n| 01: X | Done |\n| 02: Y | Done |\n',
+      '# Skill improvements — Tickets\n\n| Ticket | Status |\n|---|---|\n| 01: X | In progress |\n',
+    );
+    await writeFile(
+      join(dir, 'docs', 'plans', 'screen-fixes-tickets', 'README.md'),
+      '# Screen fixes — Tickets\n\n| Ticket | Status |\n|---|---|\n| 01: Y | Done |\n| 02: Z | Blocked (CI) |\n',
     );
 
     const prog = await detectProjectProgress(dir, emptyCtx);
-    // Overall: 5/6 = 83%
-    expect(prog.ticketsDone).toBe(5);
-    expect(prog.ticketsTotal).toBe(6);
-    expect(prog.overallPct).toBe(83);
-    // Main mini-projects only (Identity + Siri capture): 3/4 = 75%
-    expect(prog.mainProgress).toEqual({
-      overallPct: 75,
-      ticketsDone: 3,
-      ticketsTotal: 4,
-    });
-    // Active phase sorts first, completed phases follow in roadmap/group order
+    // Primary progress reflects ONLY Main roadmap plans (Identity + Siri capture): 3/4 = 75%
+    expect(prog.ticketsDone).toBe(3);
+    expect(prog.ticketsTotal).toBe(4);
+    expect(prog.overallPct).toBe(75);
     expect(prog.phases.map((p) => p.folder)).toEqual([
       'siri-capture-tickets',
       'identity-tickets',
+    ]);
+    expect(prog.phases.every((p) => p.group === 'main')).toBe(true);
+
+    // Non-roadmap workflow/side plans live separately in workflowProgress
+    expect(prog.workflowProgress).toBeDefined();
+    expect(prog.workflowProgress?.ticketsDone).toBe(1);
+    expect(prog.workflowProgress?.ticketsTotal).toBe(3);
+    expect(prog.workflowProgress?.overallPct).toBe(33);
+    expect(prog.workflowProgress?.blockedPlans).toBe(1);
+    expect(prog.workflowProgress?.activePlans).toBe(1);
+    expect(prog.workflowProgress?.phases.map((p) => p.folder)).toEqual([
+      'screen-fixes-tickets',
       'skill-improvements-tickets',
     ]);
-    expect(prog.phases[0].group).toBe('main');
-    expect(prog.phases[2].group).toBe('other');
+    expect(prog.workflowProgress?.phases.every((p) => p.group === 'other')).toBe(true);
   });
 
   it('overlays newer ticket-table progress from an unmerged local feature branch', async () => {
