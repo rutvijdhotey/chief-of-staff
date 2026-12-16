@@ -39,6 +39,8 @@ interface ParsedPlanIndex {
   folder: string;
   tickets: ParsedTicketRow[];
   commitTag?: string;
+  group?: 'main' | 'other';
+  sourceBranch?: string;
 }
 
 function escapeRegExp(s: string): string {
@@ -213,12 +215,16 @@ function parsePlanIndex(text: string, folder: string): ParsedPlanIndex | null {
   };
 }
 
-async function readRoadmapOrder(plansDirReal: string, availableFolders: string[]): Promise<string[]> {
+async function readRoadmapOrder(
+  plansDirReal: string,
+  availableFolders: string[],
+): Promise<{ ordered: string[]; mainFolders: Set<string> }> {
   const content = await safeReadContainedFile(plansDirReal, join(plansDirReal, 'README.md'));
-  if (!content) return availableFolders;
+  if (!content) return { ordered: availableFolders, mainFolders: new Set() };
   const rows = parseTableRows(content, ['#', 'plan', 'status']);
   const folderSet = new Set(availableFolders);
   const ordered: string[] = [];
+  const mainFolders = new Set<string>();
   for (const row of rows) {
     const link = row.plan.match(LINK_RE);
     if (!link) continue;
@@ -227,12 +233,122 @@ async function readRoadmapOrder(plansDirReal: string, availableFolders: string[]
     const folder = `${stem}-tickets`;
     if (folderSet.has(folder) && !ordered.includes(folder)) {
       ordered.push(folder);
+      mainFolders.add(folder);
     }
   }
   for (const folder of availableFolders) {
     if (!ordered.includes(folder)) ordered.push(folder);
   }
-  return ordered;
+  return { ordered, mainFolders };
+}
+
+function planProgressScore(tickets: ParsedTicketRow[]): number {
+  let done = 0;
+  let inReview = 0;
+  let inProgress = 0;
+  for (const t of tickets) {
+    if (t.state === 'done') done++;
+    else if (t.state === 'in review') inReview++;
+    else if (t.state === 'in progress') inProgress++;
+  }
+  return done * 1000 + inReview * 20 + inProgress * 10;
+}
+
+const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@+-]+$/;
+
+async function listOtherWorktrees(
+  repoPath: string,
+  repoRootReal: string,
+): Promise<Array<{ path: string; branch: string }>> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['--no-pager', '--no-optional-locks', 'worktree', 'list', '--porcelain'],
+      { cwd: repoPath, timeout: 3000, maxBuffer: 512 * 1024 },
+    );
+    const worktrees: Array<{ path: string; branch: string }> = [];
+    let currentPath: string | null = null;
+    let currentBranch: string | null = null;
+    const flush = async () => {
+      if (!currentPath || !currentBranch) return;
+      try {
+        const realWt = await realpath(currentPath);
+        if (realWt !== repoRootReal) {
+          worktrees.push({ path: realWt, branch: currentBranch });
+        }
+      } catch {
+        // Ignore vanished worktree
+      }
+    };
+    for (const rawLine of stdout.split('\n')) {
+      const line = rawLine.replace(/\r$/, '').trim();
+      if (!line) {
+        await flush();
+        currentPath = null;
+        currentBranch = null;
+        continue;
+      }
+      if (line.startsWith('worktree ')) {
+        currentPath = line.slice('worktree '.length).trim();
+      } else if (line.startsWith('branch refs/heads/')) {
+        currentBranch = line.slice('branch refs/heads/'.length).trim();
+      }
+    }
+    await flush();
+    return worktrees;
+  } catch {
+    return [];
+  }
+}
+
+async function listOtherLocalBranches(repoPath: string): Promise<string[]> {
+  try {
+    const [headRes, refsRes] = await Promise.all([
+      execFileAsync(
+        'git',
+        ['--no-pager', '--no-optional-locks', 'rev-parse', '--abbrev-ref', 'HEAD'],
+        { cwd: repoPath, timeout: 2000, maxBuffer: 64 * 1024 },
+      ),
+      execFileAsync(
+        'git',
+        [
+          '--no-pager',
+          '--no-optional-locks',
+          'for-each-ref',
+          '--sort=-committerdate',
+          '--count=20',
+          '--format=%(refname:short)',
+          'refs/heads',
+        ],
+        { cwd: repoPath, timeout: 3000, maxBuffer: 256 * 1024 },
+      ),
+    ]);
+    const current = headRes.stdout.trim();
+    return refsRes.stdout
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((b) => b && b !== current && SAFE_GIT_REF_RE.test(b) && !b.startsWith('-'));
+  } catch {
+    return [];
+  }
+}
+
+async function readGitFileAtRef(
+  repoPath: string,
+  ref: string,
+  relPath: string,
+): Promise<string | null> {
+  if (!SAFE_GIT_REF_RE.test(ref) || ref.startsWith('-')) return null;
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['--no-pager', '--no-optional-locks', 'show', `${ref}:${relPath}`],
+      { cwd: repoPath, timeout: 2500, maxBuffer: MAX_DOC_BYTES },
+    );
+    return stdout;
+  } catch {
+    return null;
+  }
 }
 
 async function safeReadContainedFile(baseDirReal: string, candidatePath: string): Promise<string | null> {
@@ -277,10 +393,11 @@ async function readRecentGitLog(repoPath: string): Promise<Array<{ sha: string; 
 
 async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgress | null> {
   const plansDir = join(repoPath, 'docs', 'plans');
+  let repoRootReal: string;
   let plansDirReal: string;
   let dirEntries: string[];
   try {
-    const repoRootReal = await realpath(repoPath);
+    repoRootReal = await realpath(repoPath);
     plansDirReal = await realpath(plansDir);
     if (plansDirReal !== repoRootReal && !plansDirReal.startsWith(repoRootReal + sep)) {
       return null;
@@ -296,7 +413,8 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
 
   if (dirEntries.length === 0) return null;
 
-  const orderedFolders = await readRoadmapOrder(plansDirReal, dirEntries);
+  const { ordered: orderedFolders, mainFolders } = await readRoadmapOrder(plansDirReal, dirEntries);
+  const hasMainGroup = mainFolders.size > 0;
   const parsedPlans: ParsedPlanIndex[] = [];
 
   for (const folder of orderedFolders) {
@@ -304,10 +422,64 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
     const content = await safeReadContainedFile(plansDirReal, readmePath);
     if (!content) continue;
     const parsed = parsePlanIndex(content, folder);
-    if (parsed) parsedPlans.push(parsed);
+    if (parsed) {
+      parsed.group = hasMainGroup ? (mainFolders.has(folder) ? 'main' : 'other') : undefined;
+      parsedPlans.push(parsed);
+    }
   }
 
   if (parsedPlans.length === 0) return null;
+
+  // Overlay newer ticket-table progress from active local worktrees or local branches
+  const incompletePlans = parsedPlans.filter(
+    (p) => p.tickets.some((t) => t.state !== 'done'),
+  );
+  if (incompletePlans.length > 0) {
+    const [worktrees, otherBranches] = await Promise.all([
+      listOtherWorktrees(repoPath, repoRootReal),
+      listOtherLocalBranches(repoPath),
+    ]);
+    const worktreeBranches = new Set(worktrees.map((w) => w.branch));
+
+    for (const plan of incompletePlans) {
+      let bestScore = planProgressScore(plan.tickets);
+
+      for (const wt of worktrees) {
+        const wtPlansDir = join(wt.path, 'docs', 'plans');
+        const wtContent = await safeReadContainedFile(
+          wt.path,
+          join(wtPlansDir, plan.folder, 'README.md'),
+        );
+        if (!wtContent) continue;
+        const candidate = parsePlanIndex(wtContent, plan.folder);
+        if (!candidate) continue;
+        const score = planProgressScore(candidate.tickets);
+        if (score > bestScore) {
+          bestScore = score;
+          plan.tickets = candidate.tickets;
+          plan.sourceBranch = wt.branch;
+        }
+      }
+
+      for (const branch of otherBranches) {
+        if (worktreeBranches.has(branch)) continue;
+        const refContent = await readGitFileAtRef(
+          repoPath,
+          branch,
+          `docs/plans/${plan.folder}/README.md`,
+        );
+        if (!refContent) continue;
+        const candidate = parsePlanIndex(refContent, plan.folder);
+        if (!candidate) continue;
+        const score = planProgressScore(candidate.tickets);
+        if (score > bestScore) {
+          bestScore = score;
+          plan.tickets = candidate.tickets;
+          plan.sourceBranch = branch;
+        }
+      }
+    }
+  }
 
   const needsGitLog = parsedPlans.some(
     (p) => p.commitTag && p.tickets.some((t) => t.state !== 'done'),
@@ -351,7 +523,7 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
         });
       }
 
-      if (!t.file || !t.state) continue;
+      if (plan.sourceBranch || !t.file || !t.state) continue;
       const cleanRel = t.file.split(/[?#]/)[0];
       if (!cleanRel || cleanRel.includes('\0') || isAbsolute(cleanRel)) continue;
 
@@ -377,7 +549,7 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
     }
 
     // 2. README vs tagged git commit drift
-    if (plan.commitTag && gitCommits.length > 0) {
+    if (!plan.sourceBranch && plan.commitTag && gitCommits.length > 0) {
       const tagRe = new RegExp(`\\(${escapeRegExp(plan.commitTag)}-(\\d+)\\)`);
       const firstCommitByTicket = new Map<number, { sha: string; subject: string }>();
       for (const c of gitCommits) {
@@ -410,6 +582,8 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
       total: planTotal,
       pct,
       state,
+      group: plan.group,
+      sourceBranch: plan.sourceBranch,
       tickets: plan.tickets.map(({ num, title, state: tState, ref, blockers, ready }) => ({
         num,
         title,
@@ -421,19 +595,40 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
     });
   }
 
-  const activeIdx = phases.findIndex((p) => p.pct < 100);
+  // Sort active/incomplete phases ahead of completed phases while preserving relative order
+  const sortedPhases = [
+    ...phases.filter((p) => p.pct < 100),
+    ...phases.filter((p) => p.pct >= 100),
+  ];
+
+  const activeIdx = sortedPhases.findIndex((p) => p.pct < 100);
   if (activeIdx >= 0) {
-    phases[activeIdx].current = true;
-  } else if (phases.length > 0) {
-    phases[phases.length - 1].current = true;
+    sortedPhases[activeIdx].current = true;
+  } else if (sortedPhases.length > 0) {
+    sortedPhases[sortedPhases.length - 1].current = true;
+  }
+
+  // Dual progress bar: compute Main mini-projects summary when both main and other groups exist
+  const mainPhases = sortedPhases.filter((p) => p.group === 'main');
+  const otherPhases = sortedPhases.filter((p) => p.group === 'other');
+  let mainProgress: ProjectProgress['mainProgress'];
+  if (mainPhases.length > 0 && otherPhases.length > 0) {
+    const mainDone = mainPhases.reduce((acc, p) => acc + p.done, 0);
+    const mainTotal = mainPhases.reduce((acc, p) => acc + p.total, 0);
+    mainProgress = {
+      overallPct: mainTotal > 0 ? Math.round((mainDone / mainTotal) * 100) : 0,
+      ticketsDone: mainDone,
+      ticketsTotal: mainTotal,
+    };
   }
 
   return {
     overallPct: totalTickets > 0 ? Math.round((totalDone / totalTickets) * 100) : 0,
     ticketsDone: totalDone,
     ticketsTotal: totalTickets,
+    mainProgress,
     sourceOfTruth: 'docs/plans/*-tickets',
-    phases,
+    phases: sortedPhases,
     alerts,
   };
 }

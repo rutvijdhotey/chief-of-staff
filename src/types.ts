@@ -134,12 +134,21 @@ export interface PhaseProgress {
   folder?: string;
   state?: string;
   tickets?: TicketItem[];
+  group?: 'main' | 'other';
+  sourceBranch?: string;
+}
+
+export interface ProgressSummary {
+  overallPct: number;
+  ticketsDone: number;
+  ticketsTotal: number;
 }
 
 export interface ProjectProgress {
   overallPct: number;
   ticketsDone: number;
   ticketsTotal: number;
+  mainProgress?: ProgressSummary;
   sourceOfTruth: string;
   paceEta?: string;
   phases: PhaseProgress[];
