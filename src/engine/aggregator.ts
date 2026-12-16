@@ -137,7 +137,7 @@ export class CosAggregator {
   }
 
   private getDedupEngine(repoPath: string): DedupEngine {
-    const resolved = resolve(repoPath);
+    const resolved = normalizeInitialProjectPath(repoPath);
     let engine = this.dedupEngines.get(resolved);
     if (!engine) {
       const hash = createHash('sha256').update(resolved).digest('hex').slice(0, 12);
@@ -167,7 +167,7 @@ export class CosAggregator {
   }
 
   async getSnapshot(repoPath?: string): Promise<ProjectSnapshot> {
-    const target = resolve(repoPath ?? this.projects[0] ?? process.cwd());
+    const target = normalizeInitialProjectPath(repoPath ?? this.projects[0] ?? process.cwd());
 
     const [claudeSessions, agySessions, gitState, prData, ghMilestones] = await Promise.all([
       collectClaudeSessions(target),
@@ -200,7 +200,7 @@ export class CosAggregator {
     });
     const trackerAlerts = (progress.alerts ?? []).slice(0, 10);
     const seenAlerts = new Set<string>();
-    const alerts = [...collisionAlerts, ...trackerAlerts, ...staleAlerts].filter((a) => {
+    const rawAlerts = [...collisionAlerts, ...trackerAlerts, ...staleAlerts].filter((a) => {
       if (seenAlerts.has(a.id)) return false;
       seenAlerts.add(a.id);
       return true;
@@ -213,6 +213,7 @@ export class CosAggregator {
       (ev) => !ev.repoPath || resolve(ev.repoPath) === target,
     );
     const dedup = this.getDedupEngine(target);
+    const alerts = await dedup.filterAlerts(rawAlerts);
     const { needsMe, autoResolved } = await dedup.evaluate({
       sessions,
       mergedPrs: prData.merged,
@@ -299,6 +300,14 @@ export class CosAggregator {
 
   async dismissNeedsMe(repoPath: string, id: string): Promise<void> {
     await this.getDedupEngine(repoPath).dismissNeedsMe(id);
+  }
+
+  async dismissAlert(repoPath: string, id: string, fingerprint: string): Promise<void> {
+    await this.getDedupEngine(repoPath).dismissAlert(id, fingerprint);
+  }
+
+  async restoreAllAlerts(repoPath: string): Promise<void> {
+    await this.getDedupEngine(repoPath).restoreAllAlerts();
   }
 
   async restoreAutoResolved(repoPath: string, id: string): Promise<void> {

@@ -1,6 +1,6 @@
 # 03: Persistent fingerprint-based alert dismissal API
 
-**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** D4, D13 · **Status:** To do
+**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** D4, D13 · **Status:** Done
 **Blocked by:** None
 **Needs Rutvij:** No
 

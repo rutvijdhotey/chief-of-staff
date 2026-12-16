@@ -112,6 +112,7 @@ export interface AlertItem {
   title: string;
   detail: string;
   targetId?: string;
+  fingerprint?: string;
 }
 
 export type TicketStatus = 'to do' | 'in progress' | 'in review' | 'blocked' | 'done';

@@ -391,6 +391,36 @@ export async function startCosServer(opts: {
         return;
       }
 
+      // POST /api/alerts/dismiss
+      if (pathname === '/api/alerts/dismiss') {
+        if (!repoPath) {
+          sendJson(res, 400, { error: 'Unknown or disallowed repo path' });
+          return;
+        }
+        const alertId = typeof body.id === 'string' ? body.id.trim() : '';
+        const fingerprint = typeof body.fingerprint === 'string' ? body.fingerprint.trim() : '';
+        if (!alertId || alertId.length > 256 || !fingerprint || fingerprint.length > 512) {
+          sendJson(res, 400, { error: 'Invalid alert id or fingerprint' });
+          return;
+        }
+        await opts.aggregator.dismissAlert(repoPath, alertId, fingerprint);
+        sendJson(res, 200, { ok: true });
+        void broadcastSnapshots(repoPath);
+        return;
+      }
+
+      // POST /api/alerts/restore-all
+      if (pathname === '/api/alerts/restore-all') {
+        if (!repoPath) {
+          sendJson(res, 400, { error: 'Unknown or disallowed repo path' });
+          return;
+        }
+        await opts.aggregator.restoreAllAlerts(repoPath);
+        sendJson(res, 200, { ok: true });
+        void broadcastSnapshots(repoPath);
+        return;
+      }
+
       // POST /api/auto-resolved/:id/restore
       const restoreMatch = pathname.match(/^\/api\/auto-resolved\/([^/]+)\/restore$/);
       if (restoreMatch) {

@@ -65,4 +65,57 @@ describe('aggregator tracker alerts & Next 3 Moves ranking (D15 Ticket 02)', () 
     });
     expect(movesDriftOverStale[0].id).toBe('dr-1');
   });
+
+  it('persists fingerprint-based alert dismissals across restarts and re-shows when cause changes', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-alert-dismiss-'));
+    const cacheDir = await mkdtemp(join(tmpdir(), 'cos-alert-cache-'));
+    const planDir = join(dir, 'docs', 'plans', 'billing-tickets');
+    await mkdir(planDir, { recursive: true });
+
+    await writeFile(
+      join(planDir, 'README.md'),
+      [
+        '# Billing Tickets',
+        '',
+        '| Ticket | Blocked by | Status |',
+        '|---|---|---|',
+        '| [01: Webhooks](01-webhooks.md) | None | Blocked (needs Stripe key) |',
+      ].join('\n'),
+    );
+
+    const agg1 = new CosAggregator({ projects: [dir], cacheDir });
+    const snap1 = await agg1.getSnapshot(dir);
+    const blocked = snap1.alerts.find((a) => a.kind === 'Blocked');
+    expect(blocked).toBeDefined();
+    expect(blocked!.fingerprint).toBeTruthy();
+
+    await agg1.dismissAlert(dir, blocked!.id, blocked!.fingerprint!);
+
+    // Fresh aggregator instance simulates daemon restart — alert stays dismissed
+    const agg2 = new CosAggregator({ projects: [dir], cacheDir });
+    const snap2 = await agg2.getSnapshot(dir);
+    expect(snap2.alerts.some((a) => a.id === blocked!.id)).toBe(false);
+
+    // Changing the underlying blocker reason changes the fingerprint -> alert reappears
+    await writeFile(
+      join(planDir, 'README.md'),
+      [
+        '# Billing Tickets',
+        '',
+        '| Ticket | Blocked by | Status |',
+        '|---|---|---|',
+        '| [01: Webhooks](01-webhooks.md) | None | Blocked (waiting on webhook secret) |',
+      ].join('\n'),
+    );
+    const snap3 = await agg2.getSnapshot(dir);
+    expect(snap3.alerts.some((a) => a.id === blocked!.id)).toBe(true);
+
+    // Dismiss again, then restoreAllAlerts brings it back
+    const updatedBlocked = snap3.alerts.find((a) => a.id === blocked!.id)!;
+    await agg2.dismissAlert(dir, updatedBlocked.id, updatedBlocked.fingerprint!);
+    expect((await agg2.getSnapshot(dir)).alerts.some((a) => a.id === blocked!.id)).toBe(false);
+
+    await agg2.restoreAllAlerts(dir);
+    expect((await agg2.getSnapshot(dir)).alerts.some((a) => a.id === blocked!.id)).toBe(true);
+  });
 });

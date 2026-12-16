@@ -496,7 +496,11 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
       id = `${alert.id}-${suffix++}`;
     }
     seenAlertIds.add(id);
-    alerts.push({ ...alert, id });
+    alerts.push({
+      ...alert,
+      id,
+      fingerprint: (alert.fingerprint ?? `${id}:${alert.detail}`).trim().slice(0, 512),
+    });
   };
   let totalDone = 0;
   let totalTickets = 0;
