@@ -1,5 +1,122 @@
-import type { ProjectSnapshot } from '../types.js';
-import { renderCockpit, renderConnectingScreen } from './tui-render.js';
+import { execFile } from 'node:child_process';
+import { isAbsolute } from 'node:path';
+import { promisify } from 'node:util';
+import type { ProjectSnapshot, ToolKind } from '../types.js';
+import {
+  buildSelectableItems,
+  filterSnapshotView,
+  renderCockpit,
+  renderConnectingScreen,
+  type HarnessFilter,
+  type SelectableItem,
+} from './tui-render.js';
+
+const execFileAsync = promisify(execFile);
+const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+// eslint-disable-next-line no-control-regex
+const UNSAFE_PATH_CHARS_RE = /[\x00-\x1f\x7f]/;
+
+export function shellSingleQuote(str: string): string {
+  return `'${str.replace(/'/g, `'\\''`)}'`;
+}
+
+export interface OpenChatTarget {
+  tool: ToolKind;
+  sessionId: string;
+  repoPath: string;
+  deepLink?: string;
+}
+
+export interface OpenChatDeps {
+  platform?: NodeJS.Platform;
+  execFileFn?: (cmd: string, args: string[]) => Promise<unknown>;
+  copyFn?: (text: string) => Promise<boolean>;
+}
+
+async function defaultCopyToClipboard(text: string): Promise<boolean> {
+  if (process.platform !== 'darwin') return false;
+  try {
+    const { spawn } = await import('node:child_process');
+    return await new Promise<boolean>((resolve) => {
+      const child = spawn('pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'] });
+      child.on('error', () => resolve(false));
+      child.stdin.on('error', () => {});
+      child.on('close', (code) => resolve(code === 0));
+      child.stdin.end(text);
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function openChatSession(
+  target: OpenChatTarget,
+  deps: OpenChatDeps = {},
+): Promise<{ ok: boolean; message: string }> {
+  if (typeof target.sessionId !== 'string' || !SAFE_SESSION_ID_RE.test(target.sessionId)) {
+    return { ok: false, message: 'Refused to open chat: invalid session ID' };
+  }
+  if (
+    typeof target.repoPath !== 'string' ||
+    !target.repoPath ||
+    !isAbsolute(target.repoPath) ||
+    UNSAFE_PATH_CHARS_RE.test(target.repoPath)
+  ) {
+    return { ok: false, message: 'Refused to open chat: invalid repository path' };
+  }
+
+  const platform = deps.platform ?? process.platform;
+  const runExec =
+    deps.execFileFn ??
+    ((cmd: string, args: string[]) => execFileAsync(cmd, args, { timeout: 5000 }));
+  const copy = deps.copyFn ?? defaultCopyToClipboard;
+
+  if (target.tool === 'claude') {
+    const resumeCmd = `cd ${shellSingleQuote(target.repoPath)} && claude --resume ${target.sessionId}`;
+    if (platform === 'darwin') {
+      try {
+        await runExec('osascript', [
+          '-e',
+          'on run argv',
+          '-e',
+          'tell application "Terminal" to do script (item 1 of argv)',
+          '-e',
+          'tell application "Terminal" to activate',
+          '-e',
+          'end run',
+          '--',
+          resumeCmd,
+        ]);
+        return { ok: true, message: `Opened Claude session in Terminal (${target.sessionId.slice(0, 8)})` };
+      } catch {
+        const copied = await copy(resumeCmd);
+        return copied
+          ? { ok: true, message: 'Copied claude --resume command to clipboard' }
+          : { ok: false, message: 'Could not launch Terminal for Claude session' };
+      }
+    }
+    const copied = await copy(resumeCmd);
+    return copied
+      ? { ok: true, message: 'Copied claude --resume command to clipboard' }
+      : { ok: false, message: `Run: ${resumeCmd}` };
+  }
+
+  // Antigravity
+  const deepLink = `conversation://${target.sessionId}`;
+  const copied = await copy(deepLink);
+  const opener = platform === 'darwin' ? 'open' : 'xdg-open';
+  try {
+    await runExec(opener, [deepLink]);
+    return {
+      ok: true,
+      message: copied ? `Opened ${deepLink} (also copied)` : `Opened ${deepLink}`,
+    };
+  } catch {
+    return copied
+      ? { ok: true, message: `Copied ${deepLink} to clipboard` }
+      : { ok: false, message: `Antigravity link: ${deepLink}` };
+  }
+}
 
 const MAX_SSE_BUFFER_BYTES = 2 * 1024 * 1024;
 const ENTER_ALT_SCREEN = '\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H';
@@ -125,11 +242,14 @@ export interface RunTerminalCockpitOptions {
   daemonUrl: string;
   token: string;
   initialRepo: string;
+  initialHarness?: HarnessFilter;
+  initialFeature?: string;
   resolveDaemonState?: () => Promise<DaemonConnectionInfo | null>;
   fetchImpl?: typeof fetch;
   stdout?: TuiStdoutLike;
   stdin?: TuiStdinLike;
   openBrowser?: (url: string) => Promise<void>;
+  openChat?: (target: OpenChatTarget) => Promise<{ ok: boolean; message: string }>;
   reconnectDelayMs?: number;
   fetchTimeoutMs?: number;
   noColor?: boolean;
@@ -227,6 +347,8 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
       connectionState: 'snapshot',
       noColor,
       hyperlinks: false,
+      harnessFilter: opts.initialHarness ?? 'all',
+      featureFilter: opts.initialFeature,
     });
     stdout.write(`${frame}\n`);
     return;
@@ -237,6 +359,10 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
   let currentSnapshot: ProjectSnapshot | null = null;
   let connectionState: 'live' | 'reconnecting' = 'reconnecting';
   let lastError: string | undefined;
+  let statusMessage: string | undefined;
+  let selectedIndex = 0;
+  let harnessFilter: HarnessFilter = opts.initialHarness ?? 'all';
+  let featureFilter: string | undefined = opts.initialFeature?.trim() || undefined;
   let generation = 0;
   let closing = false;
   let enteredAltScreen = false;
@@ -244,6 +370,25 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
   let activeFetchController: AbortController | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let resolveExit: (() => void) | null = null;
+  const openChatFn = opts.openChat ?? openChatSession;
+
+  const getFilteredSelectable = (): SelectableItem[] => {
+    if (!currentSnapshot) return [];
+    const filtered = filterSnapshotView(currentSnapshot, { harnessFilter, featureFilter });
+    return buildSelectableItems(filtered);
+  };
+
+  const clampSelection = (): SelectableItem[] => {
+    const items = getFilteredSelectable();
+    if (items.length === 0) {
+      selectedIndex = 0;
+    } else if (selectedIndex >= items.length) {
+      selectedIndex = items.length - 1;
+    } else if (selectedIndex < 0) {
+      selectedIndex = 0;
+    }
+    return items;
+  };
 
   const exitPromise = new Promise<void>((resolve) => {
     resolveExit = resolve;
@@ -261,6 +406,7 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     if (closing) return;
     const width = stdout.columns ?? 100;
     const height = stdout.rows ?? 30;
+    const items = clampSelection();
     const frame = currentSnapshot
       ? renderCockpit(currentSnapshot, {
           width,
@@ -269,8 +415,12 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
           activeProjectIndex: activeIndex,
           connectionState,
           lastError,
+          statusMessage,
           noColor,
           hyperlinks: !noColor,
+          selectedIndex: items.length > 0 ? selectedIndex : undefined,
+          harnessFilter,
+          featureFilter,
         })
       : renderConnectingScreen(projects[activeIndex] ?? opts.initialRepo, {
           width,
@@ -460,6 +610,8 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     const gen = generation;
     abortInFlightFetch();
     abortSse();
+    currentSnapshot = null;
+    selectedIndex = 0;
     connectionState = 'reconnecting';
     renderFrame();
     void refreshActiveRepo(gen).then(() => {
@@ -469,15 +621,203 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     });
   };
 
+  async function postDaemonMutation(
+    path: string,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    const attempt = async () => {
+      const res = await fetchFn(`${baseUrl}${path}`, {
+        method: 'POST',
+        headers: {
+          ...authHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: makeRequestSignal(),
+      });
+      if (!res.ok) {
+        throw new HttpStatusError(res.status, `Action failed (HTTP ${res.status})`);
+      }
+    };
+    try {
+      await attempt();
+    } catch (err) {
+      if (closing) throw err;
+      const shouldRetry = !(err instanceof HttpStatusError) || err.status === 401;
+      if (!shouldRetry) throw err;
+      const rotated = await reloadDaemonStateIfAvailable();
+      if (!rotated) throw err;
+      await attempt();
+    }
+  }
+
+  const dismissSelected = async (): Promise<void> => {
+    if (!currentSnapshot) return;
+    const items = clampSelection();
+    const item = items[selectedIndex];
+    if (!item) return;
+    const gen = generation;
+    const repo = currentSnapshot.repoPath;
+    try {
+      if (item.kind === 'alert') {
+        await postDaemonMutation('/api/alerts/dismiss', {
+          repo,
+          id: item.id,
+          fingerprint: item.fingerprint,
+        });
+        if (closing || gen !== generation) return;
+        statusMessage = `Dismissed alert: ${item.label}`;
+      } else if (item.kind === 'needsMe') {
+        await postDaemonMutation(`/api/needs-me/${encodeURIComponent(item.id)}/dismiss`, {
+          repo,
+        });
+        if (closing || gen !== generation) return;
+        statusMessage = `Cleared Needs Me: ${item.label}`;
+      } else {
+        statusMessage = 'Only Alerts and Needs Me items can be dismissed';
+        renderFrame();
+        return;
+      }
+      lastError = undefined;
+      renderFrame();
+      await refreshActiveRepo(gen);
+    } catch (err) {
+      if (closing || gen !== generation) return;
+      lastError = err instanceof Error ? err.message : 'Failed to dismiss item';
+      renderFrame();
+    }
+  };
+
+  const restoreAllAlerts = async (): Promise<void> => {
+    if (!currentSnapshot) return;
+    const gen = generation;
+    const repo = currentSnapshot.repoPath;
+    try {
+      await postDaemonMutation('/api/alerts/restore-all', { repo });
+      if (closing || gen !== generation) return;
+      lastError = undefined;
+      statusMessage = 'Restored dismissed alerts';
+      renderFrame();
+      await refreshActiveRepo(gen);
+    } catch (err) {
+      if (closing || gen !== generation) return;
+      lastError = err instanceof Error ? err.message : 'Failed to restore alerts';
+      renderFrame();
+    }
+  };
+
+  const openSelectedChat = async (): Promise<void> => {
+    if (!currentSnapshot) return;
+    const items = clampSelection();
+    const item = items[selectedIndex];
+    if (!item) return;
+    if (item.kind === 'alert') {
+      statusMessage = 'Press [d] to dismiss alerts, or select a chat row to open';
+      renderFrame();
+      return;
+    }
+    const gen = generation;
+    const repo = currentSnapshot.repoPath;
+    try {
+      const res = await openChatFn({
+        tool: item.tool,
+        sessionId: item.sessionId,
+        repoPath: repo,
+        deepLink: item.deepLink,
+      });
+      if (closing || gen !== generation) return;
+      if (res.ok) {
+        lastError = undefined;
+        statusMessage = res.message;
+      } else {
+        lastError = res.message;
+      }
+    } catch (err) {
+      if (closing || gen !== generation) return;
+      lastError = err instanceof Error ? err.message : 'Failed to open chat';
+    }
+    renderFrame();
+  };
+
   const onKeyData = (chunk: Buffer | string) => {
     const key = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
     if (key === 'q' || key === 'Q' || key === '\x03') {
       cleanup();
       return;
     }
+    if (key === '\x1b[A' || key === '\x1bOA' || key === 'k' || key === 'K') {
+      const items = clampSelection();
+      if (items.length > 0) {
+        selectedIndex = (selectedIndex - 1 + items.length) % items.length;
+        statusMessage = undefined;
+        renderFrame();
+      }
+      return;
+    }
+    if (key === '\x1b[B' || key === '\x1bOB' || key === 'j' || key === 'J') {
+      const items = clampSelection();
+      if (items.length > 0) {
+        selectedIndex = (selectedIndex + 1) % items.length;
+        statusMessage = undefined;
+        renderFrame();
+      }
+      return;
+    }
+    if (key === 'd' || key === 'D' || key === '\x7f' || key === '\x08') {
+      void dismissSelected();
+      return;
+    }
+    if (key === 'u' || key === 'U') {
+      void restoreAllAlerts();
+      return;
+    }
+    if (key === '\r' || key === '\n') {
+      void openSelectedChat();
+      return;
+    }
+    if (key === 'h' || key === 'H') {
+      harnessFilter =
+        harnessFilter === 'all' ? 'claude' : harnessFilter === 'claude' ? 'agy' : 'all';
+      selectedIndex = 0;
+      statusMessage = `Harness filter: ${harnessFilter.toUpperCase()}`;
+      renderFrame();
+      return;
+    }
+    if (key === 'f' || key === 'F') {
+      const phaseNames = Array.from(
+        new Set(
+          (currentSnapshot?.progress.phases ?? [])
+            .map((ph) => ph.name)
+            .filter(Boolean),
+        ),
+      );
+      if (phaseNames.length === 0) {
+        if (featureFilter) {
+          featureFilter = undefined;
+          selectedIndex = 0;
+          statusMessage = 'Feature filter: ALL';
+          renderFrame();
+        }
+        return;
+      }
+      if (!featureFilter) {
+        featureFilter = phaseNames[0];
+      } else {
+        const idx = phaseNames.indexOf(featureFilter);
+        featureFilter = idx >= 0 && idx + 1 < phaseNames.length ? phaseNames[idx + 1] : undefined;
+      }
+      selectedIndex = 0;
+      statusMessage = featureFilter ? `Feature filter: ${featureFilter}` : 'Feature filter: ALL';
+      renderFrame();
+      return;
+    }
     if (key === 'p' || key === 'P') {
       if (projects.length > 1) {
         activeIndex = (activeIndex + 1) % projects.length;
+        selectedIndex = 0;
+        featureFilter = undefined;
+        statusMessage = undefined;
         switchToRepo();
       }
       return;

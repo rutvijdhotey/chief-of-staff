@@ -1,6 +1,6 @@
 # 04: Interactive Terminal TUI: filters, arrow nav, dismiss, open chat & layout polish
 
-**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** D14, D15 · **Status:** To do
+**Plan:** [Cockpit v1.1 Polish Design](../../specs/2026-12-15-cockpit-v1-1-polish-design.md) · **D-rows:** D14, D15 · **Status:** Done
 **Blocked by:** 01, 02, 03
 **Needs Rutvij:** No
 
