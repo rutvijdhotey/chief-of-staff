@@ -12,7 +12,7 @@ import {
 
 export function encodeClaudeProjectPath(repoPath: string): string {
   const normalized = repoPath.replace(/[/\\]+$/, '');
-  return normalized.replace(/[/\\]/g, '-');
+  return normalized.replace(/[^a-zA-Z0-9-]/g, '-');
 }
 
 export function parseClaudeJsonl(
@@ -206,16 +206,37 @@ export async function collectClaudeSessions(
   }
 
   const jsonlFiles = entries.filter((f) => f.endsWith('.jsonl'));
+  const statted = (
+    await Promise.all(
+      jsonlFiles.map(async (file) => {
+        const fullPath = join(dir, file);
+        try {
+          const info = await stat(fullPath);
+          return { file, fullPath, mtimeMs: info.mtimeMs, mtimeIso: info.mtime.toISOString() };
+        } catch {
+          return null;
+        }
+      }),
+    )
+  ).filter((item): item is NonNullable<typeof item> => item !== null);
+
+  statted.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  const MAX_RECENT_FILES = 50;
+  const MIN_FILES = 12;
+  const selected = statted
+    .filter((item, idx) => idx < MIN_FILES || item.mtimeMs >= cutoff24h)
+    .slice(0, MAX_RECENT_FILES);
+
   const sessions: RawSession[] = [];
 
-  for (const file of jsonlFiles) {
-    const fullPath = join(dir, file);
+  for (const { file, fullPath, mtimeIso } of selected) {
     try {
-      const [content, info] = await Promise.all([readFile(fullPath, 'utf8'), stat(fullPath)]);
+      const content = await readFile(fullPath, 'utf8');
       const sessionId = basename(file, '.jsonl');
       const parsed = parseClaudeJsonl(content, sessionId, fullPath, repoPath);
       if (parsed.updatedAt === new Date(0).toISOString()) {
-        parsed.updatedAt = info.mtime.toISOString();
+        parsed.updatedAt = mtimeIso;
       }
       sessions.push(parsed);
     } catch {
