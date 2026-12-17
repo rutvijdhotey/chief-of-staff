@@ -430,6 +430,79 @@ describe('tracker auto-detector', () => {
     expect(prog.alerts?.filter((a) => a.kind === 'Blocked') ?? []).toHaveLength(1);
   });
 
+  it('discovers new *-tickets plans that only exist on another local branch', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-branch-plan-'));
+    const plansDir = join(dir, 'docs', 'plans');
+    const idDir = join(plansDir, '2026-11-25-identity-tickets');
+    await mkdir(idDir, { recursive: true });
+
+    await writeFile(
+      join(plansDir, 'README.md'),
+      [
+        '# Roadmap',
+        '',
+        '| # | Plan | Status |',
+        '|---|---|---|',
+        '| 1 | [Identity](2026-11-25-identity.md) | Done |',
+      ].join('\n'),
+    );
+    await writeFile(
+      join(idDir, 'README.md'),
+      ['# Identity Tickets', '', '| Ticket | Status |', '|---|---|', '| 01: Auth | Done |'].join(
+        '\n',
+      ),
+    );
+
+    await execFileAsync('git', ['init'], { cwd: dir });
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+    await execFileAsync('git', ['add', '.'], { cwd: dir });
+    await execFileAsync('git', ['commit', '-m', 'init main'], { cwd: dir });
+
+    // Create a feature branch with a brand-new main roadmap plan not on the checked-out branch
+    await execFileAsync('git', ['checkout', '-b', 'build/media'], { cwd: dir });
+    const mediaDir = join(plansDir, '2026-12-16-media-tickets');
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(
+      join(plansDir, 'README.md'),
+      [
+        '# Roadmap',
+        '',
+        '| # | Plan | Status |',
+        '|---|---|---|',
+        '| 1 | [Identity](2026-11-25-identity.md) | Done |',
+        '| 2 | [Media](2026-12-16-media.md) | Ticketed |',
+      ].join('\n'),
+    );
+    await writeFile(
+      join(mediaDir, 'README.md'),
+      [
+        '# Media Tickets',
+        '',
+        '| Ticket | Blocked by | Status |',
+        '|---|---|---|',
+        '| 01: Server photo rows | None | In progress |',
+        '| 02: Phone photo rows | 01 | To do |',
+      ].join('\n'),
+    );
+    await execFileAsync('git', ['add', '.'], { cwd: dir });
+    await execFileAsync('git', ['commit', '-m', 'add media tickets'], { cwd: dir });
+
+    // Switch back to the original branch where 2026-12-16-media-tickets does not exist
+    await execFileAsync('git', ['checkout', '-'], { cwd: dir });
+
+    const prog = await detectProjectProgress(dir, emptyCtx);
+    expect(prog.sourceOfTruth).toBe('docs/plans/*-tickets');
+    const mediaPhase = prog.phases.find((p) => p.folder === '2026-12-16-media-tickets');
+    expect(mediaPhase).toBeDefined();
+    expect(mediaPhase?.name).toBe('Media');
+    expect(mediaPhase?.sourceBranch).toBe('build/media');
+    expect(mediaPhase?.total).toBe(2);
+    expect(mediaPhase?.state).toBe('1 in progress');
+    expect(prog.ticketsDone).toBe(1);
+    expect(prog.ticketsTotal).toBe(3);
+  });
+
   it('parses docs/TRACKER.md checkboxes/status rows when no ticket tables exist', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'cos-tracker-'));
     await mkdir(join(dir, 'docs'));

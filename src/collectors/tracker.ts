@@ -215,15 +215,12 @@ function parsePlanIndex(text: string, folder: string): ParsedPlanIndex | null {
   };
 }
 
-async function readRoadmapOrder(
-  plansDirReal: string,
-  availableFolders: string[],
-): Promise<{ ordered: string[]; mainFolders: Set<string> }> {
-  const content = await safeReadContainedFile(plansDirReal, join(plansDirReal, 'README.md'));
-  if (!content) return { ordered: availableFolders, mainFolders: new Set() };
+function parseRoadmapMainFolders(content: string): {
+  orderedMain: string[];
+  mainFolders: Set<string>;
+} {
   const rows = parseTableRows(content, ['#', 'plan', 'status']);
-  const folderSet = new Set(availableFolders);
-  const ordered: string[] = [];
+  const orderedMain: string[] = [];
   const mainFolders = new Set<string>();
   for (const row of rows) {
     const link = row.plan.match(LINK_RE);
@@ -231,6 +228,25 @@ async function readRoadmapOrder(
     const target = link[2].split(/[?#]/)[0];
     const stem = basename(target, extname(target));
     const folder = `${stem}-tickets`;
+    if (!mainFolders.has(folder)) {
+      orderedMain.push(folder);
+      mainFolders.add(folder);
+    }
+  }
+  return { orderedMain, mainFolders };
+}
+
+async function readRoadmapOrder(
+  plansDirReal: string,
+  availableFolders: string[],
+): Promise<{ ordered: string[]; mainFolders: Set<string> }> {
+  const content = await safeReadContainedFile(plansDirReal, join(plansDirReal, 'README.md'));
+  if (!content) return { ordered: availableFolders, mainFolders: new Set() };
+  const { orderedMain, mainFolders: roadmapMain } = parseRoadmapMainFolders(content);
+  const folderSet = new Set(availableFolders);
+  const ordered: string[] = [];
+  const mainFolders = new Set<string>();
+  for (const folder of orderedMain) {
     if (folderSet.has(folder) && !ordered.includes(folder)) {
       ordered.push(folder);
       mainFolders.add(folder);
@@ -333,6 +349,26 @@ async function listOtherLocalBranches(repoPath: string): Promise<string[]> {
   }
 }
 
+async function listGitPlanTicketFoldersAtRef(
+  repoPath: string,
+  ref: string,
+): Promise<string[]> {
+  if (!SAFE_GIT_REF_RE.test(ref) || ref.startsWith('-')) return [];
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['--no-pager', '--no-optional-locks', 'ls-tree', '--name-only', ref, 'docs/plans/'],
+      { cwd: repoPath, timeout: 2500, maxBuffer: 256 * 1024 },
+    );
+    return stdout
+      .split('\n')
+      .map((line) => basename(line.replace(/\r$/, '').trim()))
+      .filter((name) => name.endsWith('-tickets'));
+  } catch {
+    return [];
+  }
+}
+
 async function readGitFileAtRef(
   repoPath: string,
   ref: string,
@@ -411,11 +447,11 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
     return null;
   }
 
-  if (dirEntries.length === 0) return null;
-
   const { ordered: orderedFolders, mainFolders } = await readRoadmapOrder(plansDirReal, dirEntries);
-  const hasMainGroup = mainFolders.size > 0;
   const parsedPlans: ParsedPlanIndex[] = [];
+  const plansByFolder = new Map<string, ParsedPlanIndex>();
+  const bestScoreByFolder = new Map<string, number>();
+  const workingTreeDoneFolders = new Set<string>();
 
   for (const folder of orderedFolders) {
     const readmePath = join(plansDirReal, folder, 'README.md');
@@ -423,62 +459,123 @@ async function detectTicketTableProgress(repoPath: string): Promise<ProjectProgr
     if (!content) continue;
     const parsed = parsePlanIndex(content, folder);
     if (parsed) {
-      parsed.group = hasMainGroup ? (mainFolders.has(folder) ? 'main' : 'other') : undefined;
       parsedPlans.push(parsed);
+      plansByFolder.set(folder, parsed);
+      bestScoreByFolder.set(folder, planProgressScore(parsed.tickets));
+      if (parsed.tickets.every((t) => t.state === 'done')) {
+        workingTreeDoneFolders.add(folder);
+      }
+    }
+  }
+
+  // Overlay newer ticket-table progress AND discover new *-tickets plans from active local worktrees or local branches
+  const [worktrees, otherBranches] = await Promise.all([
+    listOtherWorktrees(repoPath, repoRootReal),
+    listOtherLocalBranches(repoPath),
+  ]);
+  const worktreeBranches = new Set(worktrees.map((w) => w.branch));
+
+  for (const wt of worktrees) {
+    let wtFolders: string[] = [];
+    const wtPlansDir = join(wt.path, 'docs', 'plans');
+    try {
+      const wtPlansReal = await realpath(wtPlansDir);
+      if (wtPlansReal === wt.path || wtPlansReal.startsWith(wt.path + sep)) {
+        const entries = await readdir(wtPlansReal, { withFileTypes: true });
+        wtFolders = entries
+          .filter((e) => e.isDirectory() && e.name.endsWith('-tickets'))
+          .map((e) => e.name)
+          .sort();
+      }
+    } catch {
+      continue;
+    }
+
+    let wtRoadmapLoaded = false;
+    let wtMainFolders = new Set<string>();
+    const ensureWtRoadmap = async () => {
+      if (wtRoadmapLoaded) return;
+      wtRoadmapLoaded = true;
+      const roadmapContent = await safeReadContainedFile(wt.path, join(wtPlansDir, 'README.md'));
+      if (roadmapContent) {
+        wtMainFolders = parseRoadmapMainFolders(roadmapContent).mainFolders;
+      }
+    };
+
+    for (const folder of wtFolders) {
+      if (workingTreeDoneFolders.has(folder)) continue;
+      const wtContent = await safeReadContainedFile(
+        wt.path,
+        join(wtPlansDir, folder, 'README.md'),
+      );
+      if (!wtContent) continue;
+      const candidate = parsePlanIndex(wtContent, folder);
+      if (!candidate) continue;
+      const score = planProgressScore(candidate.tickets);
+      const existing = plansByFolder.get(folder);
+      if (!existing) {
+        await ensureWtRoadmap();
+        if (wtMainFolders.has(folder)) mainFolders.add(folder);
+        candidate.sourceBranch = wt.branch;
+        parsedPlans.push(candidate);
+        plansByFolder.set(folder, candidate);
+        bestScoreByFolder.set(folder, score);
+      } else if (score > (bestScoreByFolder.get(folder) ?? -1)) {
+        bestScoreByFolder.set(folder, score);
+        existing.tickets = candidate.tickets;
+        existing.sourceBranch = wt.branch;
+      }
+    }
+  }
+
+  for (const branch of otherBranches) {
+    if (worktreeBranches.has(branch)) continue;
+    const branchFolders = await listGitPlanTicketFoldersAtRef(repoPath, branch);
+    if (branchFolders.length === 0) continue;
+
+    let branchRoadmapLoaded = false;
+    let branchMainFolders = new Set<string>();
+    const ensureBranchRoadmap = async () => {
+      if (branchRoadmapLoaded) return;
+      branchRoadmapLoaded = true;
+      const roadmapContent = await readGitFileAtRef(repoPath, branch, 'docs/plans/README.md');
+      if (roadmapContent) {
+        branchMainFolders = parseRoadmapMainFolders(roadmapContent).mainFolders;
+      }
+    };
+
+    for (const folder of branchFolders) {
+      if (workingTreeDoneFolders.has(folder)) continue;
+      const refContent = await readGitFileAtRef(
+        repoPath,
+        branch,
+        `docs/plans/${folder}/README.md`,
+      );
+      if (!refContent) continue;
+      const candidate = parsePlanIndex(refContent, folder);
+      if (!candidate) continue;
+      const score = planProgressScore(candidate.tickets);
+      const existing = plansByFolder.get(folder);
+      if (!existing) {
+        await ensureBranchRoadmap();
+        if (branchMainFolders.has(folder)) mainFolders.add(folder);
+        candidate.sourceBranch = branch;
+        parsedPlans.push(candidate);
+        plansByFolder.set(folder, candidate);
+        bestScoreByFolder.set(folder, score);
+      } else if (score > (bestScoreByFolder.get(folder) ?? -1)) {
+        bestScoreByFolder.set(folder, score);
+        existing.tickets = candidate.tickets;
+        existing.sourceBranch = branch;
+      }
     }
   }
 
   if (parsedPlans.length === 0) return null;
 
-  // Overlay newer ticket-table progress from active local worktrees or local branches
-  const incompletePlans = parsedPlans.filter(
-    (p) => p.tickets.some((t) => t.state !== 'done'),
-  );
-  if (incompletePlans.length > 0) {
-    const [worktrees, otherBranches] = await Promise.all([
-      listOtherWorktrees(repoPath, repoRootReal),
-      listOtherLocalBranches(repoPath),
-    ]);
-    const worktreeBranches = new Set(worktrees.map((w) => w.branch));
-
-    for (const plan of incompletePlans) {
-      let bestScore = planProgressScore(plan.tickets);
-
-      for (const wt of worktrees) {
-        const wtPlansDir = join(wt.path, 'docs', 'plans');
-        const wtContent = await safeReadContainedFile(
-          wt.path,
-          join(wtPlansDir, plan.folder, 'README.md'),
-        );
-        if (!wtContent) continue;
-        const candidate = parsePlanIndex(wtContent, plan.folder);
-        if (!candidate) continue;
-        const score = planProgressScore(candidate.tickets);
-        if (score > bestScore) {
-          bestScore = score;
-          plan.tickets = candidate.tickets;
-          plan.sourceBranch = wt.branch;
-        }
-      }
-
-      for (const branch of otherBranches) {
-        if (worktreeBranches.has(branch)) continue;
-        const refContent = await readGitFileAtRef(
-          repoPath,
-          branch,
-          `docs/plans/${plan.folder}/README.md`,
-        );
-        if (!refContent) continue;
-        const candidate = parsePlanIndex(refContent, plan.folder);
-        if (!candidate) continue;
-        const score = planProgressScore(candidate.tickets);
-        if (score > bestScore) {
-          bestScore = score;
-          plan.tickets = candidate.tickets;
-          plan.sourceBranch = branch;
-        }
-      }
-    }
+  const hasMainGroup = mainFolders.size > 0;
+  for (const plan of parsedPlans) {
+    plan.group = hasMainGroup ? (mainFolders.has(plan.folder) ? 'main' : 'other') : undefined;
   }
 
   const needsGitLog = parsedPlans.some(
