@@ -198,6 +198,105 @@ describe('rework & collision engine', () => {
     };
     const tel = computeEfficiency([oldSession, recentSession], 1, now);
     expect(tel.tokens24h).toBe('100k');
-    expect(tel.spend24h).toBe('$0.60');
+    // Fallback rate for claude input ($3/1M) on 100k tokens = ~$0.30 (estimated)
+    expect(tel.spend24h).toBe('~$0.30');
+    expect(tel.spendEstimated).toBe(true);
+  });
+
+  it('computes full-lifetime per-session cost on AgentTask while keeping spend24h strictly per-turn (D16)', () => {
+    const now = new Date('2026-12-18T12:00:00Z');
+    const threeDaysAgoMs = Date.parse('2026-12-15T10:00:00Z');
+    const oneHourAgoMs = Date.parse('2026-12-18T11:00:00Z');
+
+    const multiDayClaude = {
+      id: 'multi-day',
+      name: 'claude-multi',
+      tool: 'claude' as const,
+      active: true,
+      editedFiles: ['src/app.ts'],
+      totalTokens: 1_200_000,
+      failedToolRuns: 0,
+      turns: [
+        // 3 days ago: 1M input on Sonnet 4.6 = $3.00 (should NOT bleed into 24h spend!)
+        {
+          timestampMs: threeDaysAgoMs,
+          model: 'claude-sonnet-4-6',
+          inputTokens: 1_000_000,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        // 1 hour ago: 180k cache read + 18k input + 2k output on Sonnet 4.6 = $0.138
+        {
+          timestampMs: oneHourAgoMs,
+          model: 'claude-sonnet-4-6',
+          inputTokens: 18_000,
+          outputTokens: 2_000,
+          cacheReadTokens: 180_000,
+          cacheWriteTokens: 0,
+        },
+      ],
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-18T11:00:00Z',
+    };
+
+    const tel = computeEfficiency([multiDayClaude], 1, now);
+    // 24h rollup only counts the 200k turn from 1 hour ago ($0.14), not the 3-day-old $3.00 turn!
+    expect(tel.tokens24h).toBe('200k');
+    expect(tel.spend24h).toBe('$0.14');
+    expect(tel.spendEstimated).toBe(false);
+
+    // Per-session AgentTask carries full lifetime cost ($3.00 + $0.138 = $3.14)
+    const agents = buildAgentTasks([multiDayClaude], new Set());
+    expect(agents).toHaveLength(1);
+    expect(agents[0].costUsd).toBeCloseTo(3.138, 6);
+    expect(agents[0].costLabel).toBe('$3.14');
+    expect(agents[0].costEstimated).toBe(false);
+    expect(agents[0].primaryModel).toBe('claude-sonnet-4-6');
+    expect(agents[0].tokenBreakdown?.cacheReadTokens).toBe(180_000);
+  });
+
+  it('includes rework USD in thrash callouts', () => {
+    const now = new Date('2026-12-18T12:00:00Z');
+    const recentMs = Date.parse('2026-12-18T11:30:00Z');
+    const thrashSession = {
+      id: 'thrash-1',
+      name: 'claude-loop',
+      tool: 'claude' as const,
+      active: true,
+      editedFiles: ['src/auth.ts'],
+      fileEditCounts: { 'src/auth.ts': 5 },
+      totalTokens: 200_000,
+      failedToolRuns: 4,
+      turns: [
+        {
+          timestampMs: recentMs,
+          model: 'claude-sonnet-4-6',
+          inputTokens: 100_000,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          rework: false,
+        },
+        {
+          timestampMs: recentMs + 1000,
+          model: 'claude-sonnet-4-6',
+          inputTokens: 100_000,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          rework: true,
+        },
+      ],
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-18T11:30:01Z',
+    };
+    const tel = computeEfficiency([thrashSession], 0, now);
+    expect(tel.thrashCallouts).toHaveLength(1);
+    expect(tel.thrashCallouts[0].reworkUsd).toBeCloseTo(0.3, 6);
+    expect(tel.thrashCallouts[0].reworkCostLabel).toBe('$0.30');
+    expect(tel.thrashCallouts[0].detail).toContain('$0.30');
   });
 });

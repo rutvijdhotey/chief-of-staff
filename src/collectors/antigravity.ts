@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import type { RawSession } from '../types.js';
+import type { RawSession, TurnUsage } from '../types.js';
 import {
   cleanChatBrief,
   extractTicket,
@@ -114,6 +114,7 @@ export function parseAntigravityTranscript(
   const recentUserAnswers: string[] = [];
   const toolNames: string[] = [];
   const log: string[] = [];
+  const turns: TurnUsage[] = [];
 
   const processToolCall = (rawTc: unknown, lineTsMs: number): void => {
     if (!rawTc || typeof rawTc !== 'object' || Array.isArray(rawTc)) return;
@@ -222,16 +223,31 @@ export function parseAntigravityTranscript(
     }
 
     const usage = (entry.usage ?? {}) as Record<string, unknown>;
-    const turnTokens =
+    const inputTokens =
       safeTokens(usage.inputTokens) +
-      safeTokens(usage.outputTokens) +
       safeTokens(usage.input_tokens) +
-      safeTokens(usage.output_tokens) +
       safeTokens(entry.input_tokens) +
-      safeTokens(entry.output_tokens) +
-      safeTokens(entry.cache_read_tokens) +
       safeTokens(entry.tokenCount);
+    const outputTokens =
+      safeTokens(usage.outputTokens) +
+      safeTokens(usage.output_tokens) +
+      safeTokens(entry.output_tokens);
+    const cacheReadTokens =
+      safeTokens(usage.cacheReadTokens) +
+      safeTokens(usage.cache_read_tokens) +
+      safeTokens(entry.cache_read_tokens);
+    const cacheWriteTokens =
+      safeTokens(usage.cacheWriteTokens) +
+      safeTokens(usage.cache_creation_input_tokens) +
+      safeTokens(entry.cache_write_tokens);
+    const turnTokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
     totalTokens += turnTokens;
+    const turnModel =
+      typeof entry.model === 'string' && entry.model.trim()
+        ? entry.model.trim()
+        : typeof usage.model === 'string' && usage.model.trim()
+          ? usage.model.trim()
+          : undefined;
 
     const role = typeof entry.role === 'string' ? entry.role : '';
     const isUserEntry =
@@ -240,6 +256,19 @@ export function parseAntigravityTranscript(
       role === 'model' || role === 'assistant' || entry.type === 'PLANNER_RESPONSE';
     const isErrorEntry =
       entry.isError === true || entry.is_error === true || entry.status === 'ERROR';
+
+    const isReworkTurn = (isModelEntry && afterError && turnTokens > 0) || (isErrorEntry && turnTokens > 0);
+    if (turnTokens > 0) {
+      turns.push({
+        timestampMs: lineTsMs > 0 ? lineTsMs : undefined,
+        model: turnModel,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        rework: isReworkTurn,
+      });
+    }
 
     if (isUserEntry) {
       afterError = false;
@@ -341,6 +370,7 @@ export function parseAntigravityTranscript(
     fileLastEditedAt,
     totalTokens,
     reworkTokens,
+    turns,
     failedToolRuns,
     pendingQuestion,
     recentUserAnswers: recentUserAnswers.slice(-10),

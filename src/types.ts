@@ -69,6 +69,24 @@ export interface MergedPrItem {
   url?: string;
 }
 
+export interface TurnUsage {
+  timestampMs?: number;
+  model?: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  rework?: boolean;
+}
+
+export interface SessionTokenBreakdown {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+}
+
 export interface AgentTask {
   id: string;
   name: string;
@@ -82,6 +100,11 @@ export interface AgentTask {
   progressPct: number;
   updatedAt: string;
   deepLink?: string;
+  costUsd?: number;
+  costLabel?: string;
+  costEstimated?: boolean;
+  primaryModel?: string;
+  tokenBreakdown?: SessionTokenBreakdown;
 }
 
 export interface ThrashCallout {
@@ -91,10 +114,13 @@ export interface ThrashCallout {
   file: string;
   detail: string;
   reworkTokens: number;
+  reworkUsd?: number;
+  reworkCostLabel?: string;
 }
 
 export interface EfficiencyTelemetry {
   spend24h: string;
+  spendEstimated?: boolean;
   tokens24h: string;
   claudeSpend: string;
   agySpend: string;
@@ -186,6 +212,7 @@ export interface RawSession {
   fileLastEditedAt?: Record<string, number>;
   totalTokens: number;
   reworkTokens?: number;
+  turns?: TurnUsage[];
   failedToolRuns: number;
   pendingQuestion?: string;
   recentUserAnswers?: string[];

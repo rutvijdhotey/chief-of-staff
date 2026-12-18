@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { RawSession } from '../types.js';
+import type { RawSession, TurnUsage } from '../types.js';
 import {
   cleanChatBrief,
   extractTicket,
@@ -38,6 +38,7 @@ export function parseClaudeJsonl(
   const recentUserAnswers: string[] = [];
   const toolNames: string[] = [];
   const log: string[] = [];
+  const turns: TurnUsage[] = [];
   let consecutiveFailures = 0;
 
   for (const rawLine of lines) {
@@ -72,15 +73,44 @@ export function parseClaudeJsonl(
     const message = (entry.message ?? {}) as Record<string, unknown>;
     const usage = (message.usage ?? {}) as Record<string, unknown>;
 
-    const turnTokens =
-      (typeof usage.input_tokens === 'number' ? usage.input_tokens : 0) +
-      (typeof usage.output_tokens === 'number' ? usage.output_tokens : 0) +
-      (typeof usage.cache_read_input_tokens === 'number' ? usage.cache_read_input_tokens : 0) +
-      (typeof usage.cache_creation_input_tokens === 'number' ? usage.cache_creation_input_tokens : 0);
+    const inputTokens =
+      typeof usage.input_tokens === 'number' && Number.isFinite(usage.input_tokens) && usage.input_tokens > 0
+        ? usage.input_tokens
+        : 0;
+    const outputTokens =
+      typeof usage.output_tokens === 'number' && Number.isFinite(usage.output_tokens) && usage.output_tokens > 0
+        ? usage.output_tokens
+        : 0;
+    const cacheReadTokens =
+      typeof usage.cache_read_input_tokens === 'number' &&
+      Number.isFinite(usage.cache_read_input_tokens) &&
+      usage.cache_read_input_tokens > 0
+        ? usage.cache_read_input_tokens
+        : 0;
+    const cacheWriteTokens =
+      typeof usage.cache_creation_input_tokens === 'number' &&
+      Number.isFinite(usage.cache_creation_input_tokens) &&
+      usage.cache_creation_input_tokens > 0
+        ? usage.cache_creation_input_tokens
+        : 0;
+
+    const turnTokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
 
     totalTokens += turnTokens;
-    if (consecutiveFailures > 0 && turnTokens > 0) {
+    const isReworkTurn = consecutiveFailures > 0 && turnTokens > 0;
+    if (isReworkTurn) {
       reworkTokens += turnTokens;
+    }
+    if (turnTokens > 0) {
+      turns.push({
+        timestampMs: lineTsMs > 0 ? lineTsMs : undefined,
+        model: typeof message.model === 'string' && message.model.trim() ? message.model.trim() : undefined,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        rework: isReworkTurn,
+      });
     }
 
     const contentBlocks = Array.isArray(message.content)
@@ -173,6 +203,7 @@ export function parseClaudeJsonl(
     fileLastEditedAt,
     totalTokens,
     reworkTokens,
+    turns,
     failedToolRuns,
     pendingQuestion,
     recentUserAnswers: recentUserAnswers.slice(-10),

@@ -14,6 +14,7 @@ import {
   mergePullRequest,
 } from '../collectors/git-gh.js';
 import { detectProjectProgress } from '../collectors/tracker.js';
+import { loadPricingOverrides } from './pricing.js';
 import {
   buildAgentTasks,
   computeEfficiency,
@@ -206,8 +207,9 @@ export class CosAggregator {
       return true;
     });
 
-    const telemetry = computeEfficiency(sessions, prData.merged.length);
-    const agents = buildAgentTasks(sessions, collidingFiles, collidingSessionIds);
+    const pricingOverrides = await loadPricingOverrides();
+    const telemetry = computeEfficiency(sessions, prData.merged.length, new Date(), pricingOverrides);
+    const agents = buildAgentTasks(sessions, collidingFiles, collidingSessionIds, pricingOverrides);
 
     const scopedHooks = this.hookEvents.filter(
       (ev) => !ev.repoPath || resolve(ev.repoPath) === target,
