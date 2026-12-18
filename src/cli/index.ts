@@ -90,7 +90,7 @@ async function printBrief(repoPath: string): Promise<void> {
     `cos:// ${snap.project} (${snap.branch})`,
     `Progress : ${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal}) [${snap.progress.sourceOfTruth}]`,
     `Queue    : ${snap.needsMe.length} Needs Me · ${snap.autoResolved.length} Auto-resolved · ${snap.prsOpen.length} Open PRs · ${snap.prsMerged.length} Shipped 24h`,
-    `Burn     : ${snap.telemetry.spend24h} (${snap.telemetry.tokens24h} tok) · ${snap.telemetry.efficiencyPct}% eff / ${snap.telemetry.reworkPct}% rework`,
+    `Burn 24h : ${snap.telemetry.spend24h} (${snap.telemetry.tokens24h} tok) · ${snap.telemetry.efficiencyPct}% eff / ${snap.telemetry.reworkPct}% rework`,
     'Next 3 Moves:',
     ...(snap.moves.length
       ? snap.moves.map((m, i) => `  ${i + 1}. ${m.label}`)

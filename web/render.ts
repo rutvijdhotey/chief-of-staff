@@ -353,6 +353,30 @@ export function renderCockpitHtml(
         .join('')
     : `<tr><td colspan="4" class="dim">${snap.ghAvailable ? 'No open PRs' : 'gh CLI unavailable (degraded mode)'}</td></tr>`;
 
+function formatTokenShort(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
+
+function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
+  const modelPart = ag.primaryModel ? ag.primaryModel : `${ag.tool} fallback`;
+  const estNote = ag.costEstimated ? ' · estimated rate' : '';
+  const tb = ag.tokenBreakdown;
+  if (!tb || tb.totalTokens <= 0) {
+    return `API-equiv (${modelPart}${estNote})`;
+  }
+  const parts = [
+    `${formatTokenShort(tb.inputTokens)} in`,
+    `${formatTokenShort(tb.outputTokens)} out`,
+    `${formatTokenShort(tb.cacheReadTokens)} cache read`,
+  ];
+  if (tb.cacheWriteTokens > 0) {
+    parts.push(`${formatTokenShort(tb.cacheWriteTokens)} cache write`);
+  }
+  return `API-equiv (${modelPart}${estNote}): ${parts.join(' · ')}`;
+}
+
   const activeAgentCount = filteredAgents.filter((ag) => ag.active).length;
   const agentRows = filteredAgents.length
     ? filteredAgents
@@ -365,6 +389,7 @@ export function renderCockpitHtml(
               ${ag.deepLink ? `<a class="btn btn-xs" style="margin-left:6px;" href="${safeHref(ag.deepLink)}">Chat ↗</a>` : ''}
               <div class="dim mono" style="font-size:10.5px;">${escapeHtml(ag.file)} ${ag.collision ? '<span style="color:var(--red);">⚠</span>' : ''}</div>
             </td>
+            <td class="mono" style="white-space:nowrap;text-align:right;" title="${escapeHtml(agentCostTooltip(ag))}">${escapeHtml(ag.costLabel ?? '—')}</td>
             <td style="width:110px;">
               ${
                 ag.active
@@ -376,7 +401,7 @@ export function renderCockpitHtml(
           </tr>`,
         )
         .join('')
-    : '<tr><td colspan="3" class="dim">No active agent sessions detected</td></tr>';
+    : '<tr><td colspan="4" class="dim">No active agent sessions detected</td></tr>';
 
   const selectedBrief = selected
     ? selected.sessionSummary ||
@@ -445,7 +470,7 @@ export function renderCockpitHtml(
             : ''
         }
         <span class="badge ${snap.telemetry.reworkPct > 20 ? 'badge-amber' : 'badge-green'} mono">${snap.telemetry.reworkPct}% rework</span>
-        <span class="mono">${escapeHtml(snap.telemetry.spend24h)}</span>
+        <span class="mono" title="True 24h API-equiv spend across turns in the last 24h">24h ${escapeHtml(snap.telemetry.spend24h)}</span>
       </div>
     </header>
 
@@ -460,7 +485,7 @@ export function renderCockpitHtml(
         </div>
         <div>
           <div class="section-title" style="margin-bottom:6px;">Thrash &amp; Burn</div>
-          <div class="mono" style="font-size:12px;margin-bottom:6px;">${escapeHtml(snap.telemetry.spend24h)} · ${escapeHtml(snap.telemetry.costPerPr)}/PR · ${snap.telemetry.efficiencyPct}% eff</div>
+          <div class="mono" style="font-size:12px;margin-bottom:6px;">24h ${escapeHtml(snap.telemetry.spend24h)} · ${escapeHtml(snap.telemetry.costPerPr)}/PR · ${snap.telemetry.efficiencyPct}% eff</div>
           ${thrashHtml}
         </div>
         <div>
@@ -497,7 +522,7 @@ export function renderCockpitHtml(
           <div>
             <div class="section-title" style="margin-bottom:6px;">Active Agents (${activeAgentCount})</div>
             <table class="vc-table">
-              <thead><tr><th>Agent</th><th>Task</th><th>Progress</th></tr></thead>
+              <thead><tr><th>Agent</th><th>Task</th><th style="text-align:right;">Cost</th><th>Progress</th></tr></thead>
               <tbody>${agentRows}</tbody>
             </table>
           </div>

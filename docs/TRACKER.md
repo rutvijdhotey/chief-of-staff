@@ -3,7 +3,7 @@
 ## 1. Current phase
 
 **Phase:** v1 + D13/D14/D15 + Dogfood Polish Live on `main` · Ready for Next Slice
-**Next free IDs:** Decision `D16`, Idea `F6`
+**Next free IDs:** Decision `D17`, Idea `F6`
 
 ## 2. Documents
 
@@ -21,7 +21,7 @@ None.
 
 ## 4. Decided
 
-Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `docs/ARCHITECTURE.md` §1 for full details.
+Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16. See `docs/ARCHITECTURE.md` §1 for full details.
 
 ## 5. Plans
 
@@ -52,3 +52,4 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `
 | 2026-12-13 | D15: adopted native TS parser for docs.py ticket-table progress and drift/blocked alerts in cos open + cos watch. |
 | 2026-12-13 | Implemented D15 Tickets 01–03 on `feat/docs-progress` (`src/types.ts`, `src/collectors/tracker.ts`, `src/engine/aggregator.ts`, `src/engine/dedup.ts`, `web/render.ts`, `web/main.ts`, `web/styles.css`, `src/cli/tui-render.ts`), fixed all 6 security + 4 adversarial review findings, verified 70/70 tests + `cos open` browser UI + live `cos watch` output, and opened PR. |
 | 2026-12-13 | Merged PR #3 (D15) and shipped 3 dogfooding polish PRs into `main`: PR #4 (10m collision window, active-only agent counts + dimmed `Done` rows, live `update_focus` for active Antigravity sessions), PR #5 (clear `Stop`/stale/superseded Claude hooks, show conversation summary in `NEEDS ME`, rename `ALTITUDE` → `PROGRESS`), and PR #6 (`/learn`: deterministic Antigravity repo ownership from file-tool paths to prevent cross-repo leakage). Rebuilt `/opt/homebrew/bin/cos` on `main` (79/79 tests passing). |
+| 2026-12-18 | D16: session-first model-aware bucketed cost telemetry (amends D8). |

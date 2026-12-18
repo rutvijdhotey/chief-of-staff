@@ -234,6 +234,13 @@ describe('antigravity collector', () => {
     expect(session!.updatedAt).toBe('2026-12-12T16:42:00Z');
     // Empty update_steps resets stepsProgressPct to fallback (100 for historical timestamp)
     expect(session!.progressPct).toBe(100);
+    expect(session!.turns).toHaveLength(1);
+    expect(session!.turns![0]).toMatchObject({
+      inputTokens: 400,
+      outputTokens: 100,
+      cacheReadTokens: 0,
+      rework: true,
+    });
   });
 
   it('rejects SYSTEM_MESSAGE-only repo mentions and .. path traversal', () => {
