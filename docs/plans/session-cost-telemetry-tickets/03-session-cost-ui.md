@@ -1,6 +1,6 @@
 # 03: Session-first cost UI across Web, TUI, CLI & MCP
 
-**Plan:** D16 · **D-rows:** D16 (amends D8) · **Status:** To do
+**Plan:** D16 · **D-rows:** D16 (amends D8) · **Status:** Done
 **Blocked by:** 02
 **Needs Rutvij:** No
 
@@ -11,8 +11,8 @@ Surface per-session `$` first across the dashboard UIs while keeping the seconda
 - `src/cli/index.ts` and `src/mcp/server.ts`: reflect `spend24h` consistently (including `~` when estimated).
 
 ## Acceptance criteria
-- [ ] Web Active Agents table renders compact per-session `$` (`~` only when `costEstimated` is true) with escaped hover tooltip containing token breakdown, primary model, and `API-equiv`
-- [ ] Web top-bar pill is labeled `24h $X.XX` (or `24h ~$X.XX`) and Thrash callouts display rework `$`
-- [ ] TUI Active Agents rows render compact per-session `$` cleanly within narrow and wide layouts
-- [ ] Tests: full `pnpm test` and `pnpm build` pass (including updated `tests/web/smoke.test.ts`, `tests/cli/tui-render.test.ts`, `tests/cli/tui.test.ts`, `tests/server/http.test.ts`)
-- [ ] Visual check: browser verification on `cos open` confirms clean alignment and tooltip rendering
+- [x] Web Active Agents table renders compact per-session `$` (`~` only when `costEstimated` is true) with escaped hover tooltip containing token breakdown, primary model, and `API-equiv`
+- [x] Web top-bar pill is labeled `24h $X.XX` (or `24h ~$X.XX`) and Thrash callouts display rework `$`
+- [x] TUI Active Agents rows render compact per-session `$` cleanly within narrow and wide layouts
+- [x] Tests: full `pnpm test` and `pnpm build` pass (including updated `tests/web/smoke.test.ts`, `tests/cli/tui-render.test.ts`, `tests/cli/tui.test.ts`, `tests/server/http.test.ts`)
+- [x] Visual check: browser verification on `cos open` confirms clean alignment and tooltip rendering

@@ -483,4 +483,46 @@ describe('tui-render', () => {
     );
     expect(osc8Link('conversation://bad id;rm', 'Chat', true)).toBe('Chat');
   });
+
+  it('renders compact per-session cost labels on Active Agents rows (D16)', () => {
+    const snap = makeSnapshot({
+      agents: [
+        {
+          id: 'a-live',
+          name: 'claude-live',
+          tool: 'claude',
+          ticket: 'D16',
+          summary: 'Build pricing engine',
+          file: 'src/engine/pricing.ts',
+          collision: false,
+          active: true,
+          workType: 'Coding',
+          progressPct: 75,
+          updatedAt: '2026-12-18T11:55:00Z',
+          costUsd: 0.14,
+          costLabel: '$0.14',
+          costEstimated: false,
+        },
+        {
+          id: 'a-done',
+          name: 'agy-done',
+          tool: 'agy',
+          ticket: 'D16',
+          summary: 'Review docs',
+          file: 'docs/ARCHITECTURE.md',
+          collision: false,
+          active: false,
+          workType: 'Reviewing',
+          progressPct: 100,
+          updatedAt: '2026-12-18T10:00:00Z',
+          costUsd: 0.22,
+          costLabel: '~$0.22',
+          costEstimated: true,
+        },
+      ],
+    });
+    const out = renderCockpit(snap, { width: 140, height: 34, noColor: true });
+    expect(out).toContain('$0.14');
+    expect(out).toContain('Done ~$0.22');
+  });
 });

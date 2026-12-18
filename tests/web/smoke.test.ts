@@ -465,4 +465,104 @@ describe('Variant C web UI renderer', () => {
     expect(htmlClaude).toContain('Siri capture parser');
     expect(htmlClaude).not.toContain('Identity cleanup');
   });
+
+  it('renders per-session Cost column with API-equiv tooltip and 24h top-bar label (D16)', () => {
+    const snap: ProjectSnapshot = {
+      project: 'chief-of-staff',
+      repoPath: '/tmp/chief-of-staff',
+      branch: 'feat/session-cost-telemetry',
+      generatedAt: '2026-12-18T12:00:00Z',
+      ghAvailable: true,
+      needsMe: [],
+      autoResolved: [],
+      prsOpen: [],
+      prsMerged: [],
+      agents: [
+        {
+          id: 's1',
+          name: 'claude-s1',
+          tool: 'claude',
+          ticket: 'D16',
+          summary: 'Implement pricing engine',
+          file: 'src/engine/pricing.ts',
+          collision: false,
+          active: true,
+          workType: 'Coding',
+          progressPct: 60,
+          updatedAt: '2026-12-18T11:55:00Z',
+          costUsd: 0.14,
+          costLabel: '$0.14',
+          costEstimated: false,
+          primaryModel: 'claude-sonnet-4-6',
+          tokenBreakdown: {
+            inputTokens: 18_000,
+            outputTokens: 2_000,
+            cacheReadTokens: 180_000,
+            cacheWriteTokens: 0,
+            totalTokens: 200_000,
+          },
+        },
+        {
+          id: 's2',
+          name: 'agy-s2',
+          tool: 'agy',
+          ticket: 'D16',
+          summary: 'Verify UI layout',
+          file: 'web/render.ts',
+          collision: false,
+          active: false,
+          workType: 'Reviewing',
+          progressPct: 100,
+          updatedAt: '2026-12-18T10:00:00Z',
+          costUsd: 0.22,
+          costLabel: '~$0.22',
+          costEstimated: true,
+          primaryModel: 'gemini-4-neon-medium',
+          tokenBreakdown: {
+            inputTokens: 40_000,
+            outputTokens: 5_000,
+            cacheReadTokens: 100_000,
+            cacheWriteTokens: 0,
+            totalTokens: 145_000,
+          },
+        },
+      ],
+      alerts: [],
+      moves: [],
+      progress: {
+        overallPct: 50,
+        ticketsDone: 1,
+        ticketsTotal: 2,
+        sourceOfTruth: 'docs/plans/*-tickets',
+        phases: [],
+      },
+      telemetry: {
+        spend24h: '~$0.36',
+        spendEstimated: true,
+        tokens24h: '345k',
+        claudeSpend: '$0.14',
+        agySpend: '~$0.22',
+        costPerPr: '—',
+        costDelta: 'clean',
+        efficiencyPct: 95,
+        reworkPct: 5,
+        thrashCallouts: [],
+      },
+    };
+
+    const html = renderCockpitHtml(snap, {
+      projects: ['/tmp/chief-of-staff'],
+      selectedItemId: null,
+      cmdFilter: '',
+      mergeConfirmId: null,
+      harnessFilter: 'all',
+    });
+
+    expect(html).toContain('24h ~$0.36');
+    expect(html).toContain('>Cost<');
+    expect(html).toContain('$0.14');
+    expect(html).toContain('~$0.22');
+    expect(html).toContain('API-equiv (claude-sonnet-4-6): 18k in · 2k out · 180k cache read');
+    expect(html).toContain('API-equiv (gemini-4-neon-medium · estimated rate)');
+  });
 });

@@ -7,4 +7,4 @@ Commit tag: `sct`
 |---|---|---|
 | [01: Local model-aware pricing engine & optional override](./01-pricing-engine.md) | None | Done |
 | [02: Per-turn bucketed usage & session-first / true-24h telemetry](./02-collectors-and-engine.md) | 01 | Done |
-| [03: Session-first cost UI across Web, TUI, CLI & MCP](./03-session-cost-ui.md) | 02 | To do |
+| [03: Session-first cost UI across Web, TUI, CLI & MCP](./03-session-cost-ui.md) | 02 | Done |

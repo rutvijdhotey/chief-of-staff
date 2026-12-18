@@ -547,10 +547,11 @@ function renderMainLines(
             : 'Antigravity session';
       const linkedSummary = osc8Link(ag.deepLink, safeSummary, hyperlinks);
       const safeFile = ag.file && ag.file !== '—' ? ` (${sanitizeTerminalText(ag.file)})` : '';
+      const costTag = ag.costLabel ? ` ${sanitizeTerminalText(ag.costLabel)}` : '';
       if (!ag.active) {
         const plainTool = ag.tool === 'claude' ? 'CLD' : 'AGY';
         lines.push(
-          `${cursorPrefix(isSelected)}${p.dim(`[${plainTool}] Done — `)}${p.dim(linkedSummary)}${p.dim(safeFile)}`,
+          `${cursorPrefix(isSelected)}${p.dim(`[${plainTool}] Done${costTag} — `)}${p.dim(linkedSummary)}${p.dim(safeFile)}`,
         );
         continue;
       }
@@ -564,9 +565,10 @@ function renderMainLines(
             : p.amber(safeWorkType);
       const colFlag = ag.collision ? p.red(' [COLLISION]') : '';
       const pct = p.dim(`${Math.round(ag.progressPct)}%`);
+      const costPart = costTag ? p.dim(costTag) : '';
       const filePart = safeFile ? p.dim(safeFile) : '';
       lines.push(
-        `${cursorPrefix(isSelected)}[${toolTag}] ${wt} ${pct}${colFlag} — ${p.bold(linkedSummary)}${filePart}`,
+        `${cursorPrefix(isSelected)}[${toolTag}] ${wt} ${pct}${costPart}${colFlag} — ${p.bold(linkedSummary)}${filePart}`,
       );
     }
   }

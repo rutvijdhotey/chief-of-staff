@@ -59,7 +59,7 @@ export async function runCosMcpServer(repoPath: string = process.cwd()): Promise
         `Chief of Staff — ${snap.project} (${snap.branch})`,
         `Progress: ${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal}) · Source: ${snap.progress.sourceOfTruth}`,
         `Needs Me: ${snap.needsMe.length} (Auto-resolved: ${snap.autoResolved.length}) · Open PRs: ${snap.prsOpen.length} · Shipped 24h: ${snap.prsMerged.length}`,
-        `Telemetry: ${snap.telemetry.spend24h} (${snap.telemetry.tokens24h} tok) · ${snap.telemetry.efficiencyPct}% eff / ${snap.telemetry.reworkPct}% rework`,
+        `Telemetry (24h): ${snap.telemetry.spend24h} (${snap.telemetry.tokens24h} tok) · ${snap.telemetry.efficiencyPct}% eff / ${snap.telemetry.reworkPct}% rework`,
         'Next 3 Moves:',
         ...(snap.moves.length
           ? snap.moves.map((m, i) => `  ${i + 1}. ${m.label}`)
