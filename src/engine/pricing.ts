@@ -89,7 +89,7 @@ function safeNonNegative(val: unknown): number {
 }
 
 function isValidRateNumber(val: unknown): val is number {
-  return typeof val === 'number' && Number.isFinite(val) && val >= 0;
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 1_000_000;
 }
 
 export function defaultPricingOverridesPath(): string {
@@ -195,12 +195,13 @@ export function computeTurnCost(
   const cacheRead = safeNonNegative(turn.cacheReadTokens);
   const cacheWrite = safeNonNegative(turn.cacheWriteTokens);
 
-  const usd =
+  const rawUsd =
     (input * rate.inputPer1M +
       output * rate.outputPer1M +
       cacheRead * rate.cacheReadPer1M +
       cacheWrite * rate.cacheWritePer1M) /
     1_000_000;
+  const usd = Number.isFinite(rawUsd) && rawUsd > 0 ? rawUsd : 0;
 
   return {
     usd,

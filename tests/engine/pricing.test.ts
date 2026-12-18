@@ -102,6 +102,7 @@ describe('pricing engine (D16)', () => {
       JSON.stringify({
         'gemini-4-neon': { inputPer1M: 2.5, outputPer1M: 12.5, cacheReadPer1M: 0.25 },
         'bad-neg': { inputPer1M: -1, outputPer1M: 5 },
+        'bad-huge': { inputPer1M: 1e308, outputPer1M: 5 },
         __proto__: { inputPer1M: 99, outputPer1M: 99 },
       }),
       'utf8',
