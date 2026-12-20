@@ -251,6 +251,16 @@ a:hover { text-decoration: underline; }
 .vc-table tr.clickable:hover { background: var(--surface-2); }
 .vc-table tr.selected { background: rgba(110,158,255,0.11); }
 
+.ctx-cell { font-size: 11px; }
+.ctx-amber { color: var(--amber); font-weight: 600; }
+.ctx-red { color: var(--red); font-weight: 700; }
+
+.cap-group { font-size: 11.5px; }
+.cap-harness { font-size: 10.5px; font-weight: 600; color: var(--text-2); margin-bottom: 4px; }
+.cap-row { margin-bottom: 6px; }
+.cap-head { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; margin-bottom: 2px; }
+.progress-fill.red { background: var(--red); }
+
 .move-card {
   padding: 6px 8px;
   background: var(--surface);

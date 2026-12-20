@@ -525,4 +525,67 @@ describe('tui-render', () => {
     expect(out).toContain('$0.14');
     expect(out).toContain('Done ~$0.22');
   });
+
+  it('renders CAPACITY & LIMITS in pulse rail and compact Ctx % on Active Agents rows (D17)', () => {
+    const snap = makeSnapshot({
+      agents: [
+        {
+          id: 'a-ctx',
+          name: 'claude-ctx',
+          tool: 'claude',
+          ticket: 'D17',
+          summary: 'Build limits collector',
+          file: 'src/collectors/limits.ts',
+          collision: false,
+          active: true,
+          workType: 'Coding',
+          progressPct: 60,
+          updatedAt: '2026-12-19T11:55:00Z',
+          costUsd: 0.45,
+          costLabel: '$0.45',
+          contextTokens: 142_000,
+          contextWindow: 200_000,
+          contextPct: 71,
+          contextLabel: '142k/200k',
+        },
+      ],
+      capacity: {
+        claude: {
+          source: 'statusline',
+          updatedAt: '2026-12-19T11:59:00Z',
+          session5h: {
+            usedPct: 42,
+            remainingPct: 58,
+            resetLabel: '2h14m',
+            tokens: 180_000,
+            usd: 0.9,
+            usdEstimated: false,
+            label: '42% (2h14m)',
+            stale: false,
+          },
+          weekly7d: {
+            usedPct: 68,
+            remainingPct: 32,
+            resetLabel: '4d12h',
+            tokens: 1_500_000,
+            usd: 6.4,
+            usdEstimated: false,
+            label: '68% (4d12h)',
+            stale: false,
+          },
+        },
+        agy: {
+          source: 'rollup',
+          session5h: { tokens: 640_000, usd: 0.95, usdEstimated: true, label: '640k (~$0.95)' },
+          weekly7d: { tokens: 4_200_000, usd: 6.1, usdEstimated: true, label: '4.2M (~$6.10)' },
+        },
+      },
+    });
+    const out = renderCockpit(snap, { width: 140, height: 40, noColor: true });
+    expect(out).toContain('CAPACITY & LIMITS');
+    expect(out).toContain('5h: 42%');
+    expect(out).toContain('7d: 68%');
+    expect(out).toContain('ctx 71%');
+    expect(out).toContain('640k (~$0.95)');
+  });
 });

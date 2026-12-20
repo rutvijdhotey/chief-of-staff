@@ -432,6 +432,34 @@ function renderPulseLines(
   }
   lines.push('');
 
+  // Capacity & Limits
+  if (snap.capacity) {
+    lines.push(sectionHeader('CAPACITY & LIMITS', width, p));
+    const cl = snap.capacity.claude;
+    const fmtWin = (
+      prefix: string,
+      w: NonNullable<ProjectSnapshot['capacity']>['claude']['session5h'],
+    ): string => {
+      if (w.usedPct !== undefined) {
+        const pctStr = `${w.usedPct}%`;
+        const coloredPct =
+          w.usedPct >= 90 ? p.red(pctStr) : w.usedPct >= 75 ? p.amber(pctStr) : p.bold(pctStr);
+        const resetPart = w.resetLabel ? p.dim(` (${sanitizeTerminalText(w.resetLabel)})`) : '';
+        const leftPart = w.remainingPct !== undefined ? p.dim(` ${w.remainingPct}% left`) : '';
+        return ` ${prefix}: ${coloredPct}${leftPart}${resetPart}`;
+      }
+      return ` ${prefix}: ${p.dim(sanitizeTerminalText(w.label))}`;
+    };
+    lines.push(p.magenta(' Claude'));
+    lines.push(fmtWin(' 5h', cl.session5h));
+    lines.push(fmtWin(' 7d', cl.weekly7d));
+    const ag = snap.capacity.agy;
+    lines.push(p.cyan(' Antigravity'));
+    lines.push(fmtWin(' 5h', ag.session5h));
+    lines.push(fmtWin(' 7d', ag.weekly7d));
+    lines.push('');
+  }
+
   // Burn & Rework
   lines.push(sectionHeader('BURN & REWORK', width, p));
   lines.push(
@@ -548,10 +576,19 @@ function renderMainLines(
       const linkedSummary = osc8Link(ag.deepLink, safeSummary, hyperlinks);
       const safeFile = ag.file && ag.file !== '—' ? ` (${sanitizeTerminalText(ag.file)})` : '';
       const costTag = ag.costLabel ? ` ${sanitizeTerminalText(ag.costLabel)}` : '';
+      const ctxPlain = ag.contextPct !== undefined ? ` ctx ${ag.contextPct}%` : '';
+      const ctxColored =
+        ag.contextPct === undefined
+          ? ''
+          : ag.contextPct >= 85
+            ? p.red(ctxPlain)
+            : ag.contextPct >= 70
+              ? p.amber(ctxPlain)
+              : p.dim(ctxPlain);
       if (!ag.active) {
         const plainTool = ag.tool === 'claude' ? 'CLD' : 'AGY';
         lines.push(
-          `${cursorPrefix(isSelected)}${p.dim(`[${plainTool}] Done${costTag} — `)}${p.dim(linkedSummary)}${p.dim(safeFile)}`,
+          `${cursorPrefix(isSelected)}${p.dim(`[${plainTool}] Done${ctxPlain}${costTag} — `)}${p.dim(linkedSummary)}${p.dim(safeFile)}`,
         );
         continue;
       }
@@ -568,7 +605,7 @@ function renderMainLines(
       const costPart = costTag ? p.dim(costTag) : '';
       const filePart = safeFile ? p.dim(safeFile) : '';
       lines.push(
-        `${cursorPrefix(isSelected)}[${toolTag}] ${wt} ${pct}${costPart}${colFlag} — ${p.bold(linkedSummary)}${filePart}`,
+        `${cursorPrefix(isSelected)}[${toolTag}] ${wt} ${pct}${ctxColored}${costPart}${colFlag} — ${p.bold(linkedSummary)}${filePart}`,
       );
     }
   }

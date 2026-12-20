@@ -359,6 +359,115 @@ function formatTokenShort(n: number): string {
   return String(n);
 }
 
+function agentContextCell(ag: ProjectSnapshot['agents'][number]): {
+  cls: string;
+  text: string;
+  tooltip: string;
+} {
+  if (ag.contextTokens === undefined || ag.contextPct === undefined) {
+    return { cls: 'dim', text: '—', tooltip: 'Context window usage unavailable' };
+  }
+  const pct = ag.contextPct;
+  const cls = pct >= 85 ? 'ctx-red' : pct >= 70 ? 'ctx-amber' : '';
+  const text = `${formatTokenShort(ag.contextTokens)} · ${pct}%`;
+  const winStr = ag.contextLabel ?? `${formatTokenShort(ag.contextTokens)}`;
+  const modelPart = ag.primaryModel ? ` (${ag.primaryModel})` : '';
+  return {
+    cls,
+    text,
+    tooltip: `Context: ${winStr} tokens (${pct}%)${modelPart}`,
+  };
+}
+
+function limitBadgeClass(usedPct?: number): string {
+  if (usedPct === undefined) return 'badge-neutral';
+  if (usedPct >= 90) return 'badge-red';
+  if (usedPct >= 75) return 'badge-amber';
+  return 'badge-neutral';
+}
+
+function renderCapacityPills(cap: ProjectSnapshot['capacity']): string {
+  if (!cap) return '';
+  const pills: string[] = [];
+  const cl = cap.claude;
+  if (cl.session5h.usedPct !== undefined) {
+    const resetPart = cl.session5h.resetLabel ? ` (${escapeHtml(cl.session5h.resetLabel)})` : '';
+    const leftNote = cl.session5h.remainingPct !== undefined ? `${cl.session5h.remainingPct}% left` : '';
+    pills.push(
+      `<span class="badge ${limitBadgeClass(cl.session5h.usedPct)} mono" title="Claude 5h session limit (${escapeHtml(leftNote)})">5h ${cl.session5h.usedPct}%${resetPart}</span>`,
+    );
+  }
+  if (cl.weekly7d.usedPct !== undefined) {
+    const resetPart = cl.weekly7d.resetLabel ? ` · resets ${escapeHtml(cl.weekly7d.resetLabel)}` : '';
+    const leftNote = cl.weekly7d.remainingPct !== undefined ? `${cl.weekly7d.remainingPct}% left` : '';
+    pills.push(
+      `<span class="badge ${limitBadgeClass(cl.weekly7d.usedPct)} mono" title="Claude 7d weekly limit (${escapeHtml(leftNote)}${resetPart})">7d ${cl.weekly7d.usedPct}%</span>`,
+    );
+  }
+  if (pills.length === 0) {
+    const total5h = cap.claude.session5h.tokens + cap.agy.session5h.tokens;
+    const total7d = cap.claude.weekly7d.tokens + cap.agy.weekly7d.tokens;
+    if (total5h > 0 || total7d > 0) {
+      pills.push(
+        `<span class="badge badge-neutral mono" title="Local 5h / 7d rolling tokens across projects (run cos init for exact Claude limits)">5h ${formatTokenShort(total5h)} · 7d ${formatTokenShort(total7d)}</span>`,
+      );
+    }
+  }
+  return pills.join('');
+}
+
+function renderCapacityCard(cap: ProjectSnapshot['capacity']): string {
+  if (!cap) return '';
+  const renderBarRow = (
+    name: string,
+    win: NonNullable<ProjectSnapshot['capacity']>['claude']['session5h'],
+  ): string => {
+    if (win.usedPct !== undefined) {
+      const fillCls = win.usedPct >= 90 ? 'red' : win.usedPct >= 75 ? 'amber' : '';
+      const leftText = win.remainingPct !== undefined ? `${win.remainingPct}% left` : '';
+      const resetText = win.resetLabel ? ` · ${escapeHtml(win.resetLabel)}` : '';
+      return `
+        <div class="cap-row">
+          <div class="cap-head">
+            <span>${escapeHtml(name)}</span>
+            <span class="mono dim">${win.usedPct}% · ${escapeHtml(leftText)}${resetText}</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill ${fillCls}" style="width:${win.usedPct}%"></div>
+          </div>
+        </div>`;
+    }
+    return `
+      <div class="cap-row">
+        <div class="cap-head">
+          <span>${escapeHtml(name)}</span>
+          <span class="mono dim">${escapeHtml(win.label)}</span>
+        </div>
+      </div>`;
+  };
+
+  const claudeHint =
+    cap.claude.source === 'rollup'
+      ? '<div class="dim" style="font-size:10px;margin-top:2px;">Run <code>cos init</code> for exact Claude % &amp; reset timers</div>'
+      : '';
+
+  return `
+    <div>
+      <div class="section-title" style="margin-bottom:6px;">Capacity &amp; Limits</div>
+      <div class="cap-group">
+        <div class="cap-harness">Claude Code</div>
+        ${renderBarRow('Session 5h', cap.claude.session5h)}
+        ${renderBarRow('Weekly 7d', cap.claude.weekly7d)}
+        ${claudeHint}
+      </div>
+      <div class="cap-group" style="margin-top:8px;">
+        <div class="cap-harness">Antigravity</div>
+        ${renderBarRow('Session 5h', cap.agy.session5h)}
+        ${renderBarRow('Weekly 7d', cap.agy.weekly7d)}
+      </div>
+    </div>`;
+}
+
 function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
   const modelPart = ag.primaryModel ? ag.primaryModel : `${ag.tool} fallback`;
   const estNote = ag.costEstimated ? ' · estimated rate' : '';
@@ -380,8 +489,9 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
   const activeAgentCount = filteredAgents.filter((ag) => ag.active).length;
   const agentRows = filteredAgents.length
     ? filteredAgents
-        .map(
-          (ag) => `
+        .map((ag) => {
+          const ctx = agentContextCell(ag);
+          return `
           <tr${ag.active ? '' : ' style="opacity:0.55;"'}>
             <td>${toolBadge(ag.tool)}</td>
             <td>
@@ -389,6 +499,7 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
               ${ag.deepLink ? `<a class="btn btn-xs" style="margin-left:6px;" href="${safeHref(ag.deepLink)}">Chat ↗</a>` : ''}
               <div class="dim mono" style="font-size:10.5px;">${escapeHtml(ag.file)} ${ag.collision ? '<span style="color:var(--red);">⚠</span>' : ''}</div>
             </td>
+            <td class="mono ctx-cell ${ctx.cls}" style="white-space:nowrap;text-align:right;" title="${escapeHtml(ctx.tooltip)}">${escapeHtml(ctx.text)}</td>
             <td class="mono" style="white-space:nowrap;text-align:right;" title="${escapeHtml(agentCostTooltip(ag))}">${escapeHtml(ag.costLabel ?? '—')}</td>
             <td style="width:110px;">
               ${
@@ -398,10 +509,10 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
                   : `<div class="mono dim" style="font-size:10.5px;">Done</div>`
               }
             </td>
-          </tr>`,
-        )
+          </tr>`;
+        })
         .join('')
-    : '<tr><td colspan="4" class="dim">No active agent sessions detected</td></tr>';
+    : '<tr><td colspan="5" class="dim">No active agent sessions detected</td></tr>';
 
   const selectedBrief = selected
     ? selected.sessionSummary ||
@@ -471,6 +582,7 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
         }
         <span class="badge ${snap.telemetry.reworkPct > 20 ? 'badge-amber' : 'badge-green'} mono">${snap.telemetry.reworkPct}% rework</span>
         <span class="mono" title="True 24h API-equiv spend across turns in the last 24h">24h ${escapeHtml(snap.telemetry.spend24h)}</span>
+        ${renderCapacityPills(snap.capacity)}
       </div>
     </header>
 
@@ -483,6 +595,7 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
           ${workflowHtml}
           <div class="dim" style="font-size:10.5px;margin-top:6px;">Source: ${escapeHtml(snap.progress.sourceOfTruth)}</div>
         </div>
+        ${renderCapacityCard(snap.capacity)}
         <div>
           <div class="section-title" style="margin-bottom:6px;">Thrash &amp; Burn</div>
           <div class="mono" style="font-size:12px;margin-bottom:6px;">24h ${escapeHtml(snap.telemetry.spend24h)} · ${escapeHtml(snap.telemetry.costPerPr)}/PR · ${snap.telemetry.efficiencyPct}% eff</div>
@@ -522,7 +635,7 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
           <div>
             <div class="section-title" style="margin-bottom:6px;">Active Agents (${activeAgentCount})</div>
             <table class="vc-table">
-              <thead><tr><th>Agent</th><th>Task</th><th style="text-align:right;">Cost</th><th>Progress</th></tr></thead>
+              <thead><tr><th>Agent</th><th>Task</th><th style="text-align:right;">Ctx</th><th style="text-align:right;">Cost</th><th>Progress</th></tr></thead>
               <tbody>${agentRows}</tbody>
             </table>
           </div>

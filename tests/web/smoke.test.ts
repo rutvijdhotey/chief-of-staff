@@ -565,4 +565,157 @@ describe('Variant C web UI renderer', () => {
     expect(html).toContain('API-equiv (claude-sonnet-4-6): 18k in · 2k out · 180k cache read');
     expect(html).toContain('API-equiv (gemini-4-neon-medium · estimated rate)');
   });
+
+  it('renders per-chat Ctx column with amber/red thresholds and Capacity & Limits in top bar and left rail (D17)', () => {
+    const snap: ProjectSnapshot = {
+      project: 'chief-of-staff',
+      repoPath: '/tmp/chief-of-staff',
+      branch: 'feat/context-and-limits',
+      generatedAt: '2026-12-19T12:00:00Z',
+      ghAvailable: true,
+      needsMe: [],
+      autoResolved: [],
+      prsOpen: [],
+      prsMerged: [],
+      agents: [
+        {
+          id: 'a-amber',
+          name: 'claude-amber',
+          tool: 'claude',
+          ticket: 'D17',
+          summary: 'Heavy context chat',
+          file: 'src/collectors/limits.ts',
+          collision: false,
+          active: true,
+          workType: 'Coding',
+          progressPct: 60,
+          updatedAt: '2026-12-19T11:55:00Z',
+          costUsd: 0.45,
+          costLabel: '$0.45',
+          primaryModel: 'claude-sonnet-4-6',
+          contextTokens: 142_000,
+          contextWindow: 200_000,
+          contextPct: 71,
+          contextLabel: '142k/200k',
+        },
+        {
+          id: 'a-red',
+          name: 'claude-red',
+          tool: 'claude',
+          ticket: 'D17',
+          summary: 'Near-full chat',
+          file: 'web/render.ts',
+          collision: false,
+          active: true,
+          workType: 'Coding',
+          progressPct: 80,
+          updatedAt: '2026-12-19T11:50:00Z',
+          costUsd: 1.2,
+          costLabel: '$1.20',
+          primaryModel: 'claude-sonnet-4-6',
+          contextTokens: 176_000,
+          contextWindow: 200_000,
+          contextPct: 88,
+          contextLabel: '176k/200k',
+        },
+        {
+          id: 'a-empty',
+          name: 'agy-empty',
+          tool: 'agy',
+          ticket: 'D17',
+          summary: 'Fresh chat',
+          file: '—',
+          collision: false,
+          active: true,
+          workType: 'Planning',
+          progressPct: 10,
+          updatedAt: '2026-12-19T11:40:00Z',
+        },
+      ],
+      alerts: [],
+      moves: [],
+      progress: {
+        overallPct: 50,
+        ticketsDone: 1,
+        ticketsTotal: 2,
+        sourceOfTruth: 'docs/TRACKER.md',
+        phases: [],
+      },
+      telemetry: {
+        spend24h: '$1.65',
+        tokens24h: '500k',
+        claudeSpend: '$1.65',
+        agySpend: '$0.00',
+        costPerPr: '—',
+        costDelta: 'clean',
+        efficiencyPct: 98,
+        reworkPct: 2,
+        thrashCallouts: [],
+      },
+      capacity: {
+        claude: {
+          source: 'statusline',
+          updatedAt: '2026-12-19T11:59:00Z',
+          session5h: {
+            usedPct: 42,
+            remainingPct: 58,
+            resetsAt: '2026-12-19T14:14:00Z',
+            resetLabel: '2h14m',
+            tokens: 180_000,
+            usd: 0.9,
+            usdEstimated: false,
+            label: '42% (2h14m)',
+            stale: false,
+          },
+          weekly7d: {
+            usedPct: 78,
+            remainingPct: 22,
+            resetsAt: '2026-12-24T00:00:00Z',
+            resetLabel: '4d12h',
+            tokens: 1_500_000,
+            usd: 6.4,
+            usdEstimated: false,
+            label: '78% (4d12h)',
+            stale: false,
+          },
+        },
+        agy: {
+          source: 'rollup',
+          session5h: {
+            tokens: 640_000,
+            usd: 0.95,
+            usdEstimated: true,
+            label: '640k (~$0.95)',
+          },
+          weekly7d: {
+            tokens: 4_200_000,
+            usd: 6.1,
+            usdEstimated: true,
+            label: '4.2M (~$6.10)',
+          },
+        },
+      },
+    };
+
+    const html = renderCockpitHtml(snap, {
+      projects: ['/tmp/chief-of-staff'],
+      selectedItemId: null,
+      cmdFilter: '',
+      mergeConfirmId: null,
+      harnessFilter: 'all',
+    });
+
+    expect(html).toContain('>Ctx<');
+    expect(html).toContain('142k · 71%');
+    expect(html).toContain('ctx-amber');
+    expect(html).toContain('176k · 88%');
+    expect(html).toContain('ctx-red');
+    expect(html).toContain('5h 42% (2h14m)');
+    expect(html).toContain('7d 78%');
+    expect(html).toContain('Capacity &amp; Limits');
+    expect(html).toContain('58% left');
+    expect(html).toContain('22% left');
+    expect(html).toContain('640k (~$0.95)');
+    expect(html).toContain('4.2M (~$6.10)');
+  });
 });
