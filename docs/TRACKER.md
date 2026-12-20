@@ -35,7 +35,7 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, 
 
 ## 6. Next actions
 
-- [ ] Debug and polish D17 Claude `statusLine` capture (`~/.cos-dash/rate-limits.json`) and 1M-context `ctx 100%` clamping observed in live dogfooding on `fix/context-limits-dogfood` (handoff: `docs/handoffs/2026-12-19-context-limits-dogfood-fixes.md`).
+- [ ] Review & merge PR #12 (`fix/context-limits-dogfood` → `main`: https://github.com/rutvijdhotey/chief-of-staff/pull/12 — unblocks 1M Claude context display in `cos watch`/`cos open` on `main`), rebuild `/opt/homebrew/bin/cos` on `main`, and optionally verify a Claude Code CLI turn populates `~/.cos-dash/rate-limits.json` (handoff: `docs/handoffs/2026-12-19-post-pr12-next-slice.md`).
 
 ## Changelog
 
@@ -54,3 +54,4 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, 
 | 2026-12-13 | Merged PR #3 (D15) and shipped 3 dogfooding polish PRs into `main`: PR #4 (10m collision window, active-only agent counts + dimmed `Done` rows, live `update_focus` for active Antigravity sessions), PR #5 (clear `Stop`/stale/superseded Claude hooks, show conversation summary in `NEEDS ME`, rename `ALTITUDE` → `PROGRESS`), and PR #6 (`/learn`: deterministic Antigravity repo ownership from file-tool paths to prevent cross-repo leakage). Rebuilt `/opt/homebrew/bin/cos` on `main` (79/79 tests passing). |
 | 2026-12-18 | D16: session-first model-aware bucketed cost telemetry (amends D8). |
 | 2026-12-19 | D17: per-chat context occupancy, passive Claude statusLine capture, and account-wide 5h/7d capacity limits (`feat/context-and-limits`). |
+| 2026-12-19 | PR #12 (`fix/context-limits-dogfood`): inferred 1M Claude context window when observed turn tokens exceed 200k (`src/engine/pricing.ts`, `src/engine/rework.ts`); verified `~/.claude/settings.json` `statusLine` wiring and confirmed active Claude Desktop sessions do not invoke CLI `statusLine` or write local numeric quota state (119/119 tests, live `cos watch` + `cos open` verified). |
