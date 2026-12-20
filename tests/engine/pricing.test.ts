@@ -6,6 +6,7 @@ import {
   computeTurnCost,
   formatCostUsd,
   loadPricingOverrides,
+  resolveContextWindow,
   resolveModelRate,
 } from '../../src/engine/pricing.js';
 
@@ -115,5 +116,28 @@ describe('pricing engine (D16)', () => {
     expect(resolved.inputPer1M).toBe(2.5);
     expect(resolved.outputPer1M).toBe(12.5);
     expect(resolved.cacheReadPer1M).toBe(0.25);
+  });
+
+  it('resolves model context windows including 1m suffix, overrides, and explicit window', async () => {
+    expect(resolveContextWindow('claude-sonnet-4-20250514', 'claude')).toBe(200_000);
+    expect(resolveContextWindow('claude-opus-4-6[1m]', 'claude')).toBe(1_000_000);
+    expect(resolveContextWindow('claude-sonnet-4-1m', 'claude')).toBe(1_000_000);
+    expect(resolveContextWindow('gemini-4-neon-medium', 'agy')).toBe(1_000_000);
+    expect(resolveContextWindow(undefined, 'claude')).toBe(200_000);
+    expect(resolveContextWindow(undefined, 'agy')).toBe(1_000_000);
+    expect(resolveContextWindow('claude-sonnet-4', 'claude', undefined, 1_000_000)).toBe(1_000_000);
+
+    const dir = await mkdtemp(join(tmpdir(), 'cos-ctx-win-'));
+    tempDirs.push(dir);
+    const p = join(dir, 'pricing.json');
+    await writeFile(
+      p,
+      JSON.stringify({
+        'claude-sonnet-4': { inputPer1M: 3, outputPer1M: 15, contextWindow: 500_000 },
+      }),
+      'utf8',
+    );
+    const overrides = await loadPricingOverrides(p);
+    expect(resolveContextWindow('claude-sonnet-4-6', 'claude', overrides)).toBe(500_000);
   });
 });

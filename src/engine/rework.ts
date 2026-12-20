@@ -11,6 +11,7 @@ import type {
 import {
   computeTurnCost,
   formatCostUsd,
+  resolveContextWindow,
   type PricingOverrides,
 } from './pricing.js';
 
@@ -365,11 +366,66 @@ export function computeEfficiency(
   };
 }
 
+export interface SessionContextSummary {
+  contextTokens?: number;
+  contextWindow?: number;
+  contextPct?: number;
+  contextLabel?: string;
+}
+
+function formatContextCompact(n: number): string {
+  if (n >= 1_000_000) {
+    const m = n / 1_000_000;
+    return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1)}M`;
+  }
+  if (n >= 1_000) {
+    return `${Math.round(n / 1_000)}k`;
+  }
+  return String(n);
+}
+
+export function computeSessionContext(
+  session: RawSession,
+  overrides?: PricingOverrides,
+  explicitWindow?: number,
+): SessionContextSummary {
+  const turns = Array.isArray(session.turns) ? session.turns : [];
+  let latestTurn: TurnUsage | undefined;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    const occ = t.inputTokens + t.cacheReadTokens + t.cacheWriteTokens;
+    if (occ > 0) {
+      latestTurn = t;
+      break;
+    }
+  }
+  if (!latestTurn) {
+    return {};
+  }
+  const contextTokens =
+    latestTurn.inputTokens + latestTurn.cacheReadTokens + latestTurn.cacheWriteTokens;
+  const contextWindow = resolveContextWindow(
+    latestTurn.model,
+    session.tool,
+    overrides,
+    explicitWindow,
+  );
+  const contextPct = Math.max(0, Math.min(100, Math.round((contextTokens / contextWindow) * 100)));
+  const contextLabel = `${formatContextCompact(contextTokens)}/${formatContextCompact(contextWindow)}`;
+  return {
+    contextTokens,
+    contextWindow,
+    contextPct,
+    contextLabel,
+  };
+}
+
 export function buildAgentTasks(
   sessions: RawSession[],
   collidingFiles: Set<string>,
   collidingSessionIds?: Set<string>,
   overrides?: PricingOverrides,
+  sessionContextWindows?: Record<string, number>,
 ): AgentTask[] {
   const ordered = [...sessions].sort(
     (a, b) => Number(b.active) - Number(a.active) || b.updatedAt.localeCompare(a.updatedAt),
@@ -380,6 +436,11 @@ export function buildAgentTasks(
       ? collidingSessionIds.has(s.id)
       : s.active && s.editedFiles.some((f) => collidingFiles.has(f));
     const cost = computeSessionCost(s, overrides);
+    const explicitWindow =
+      sessionContextWindows && Object.prototype.hasOwnProperty.call(sessionContextWindows, s.id)
+        ? sessionContextWindows[s.id]
+        : undefined;
+    const ctx = computeSessionContext(s, overrides, explicitWindow);
     return {
       id: s.id,
       name: s.name,
@@ -404,6 +465,7 @@ export function buildAgentTasks(
       costEstimated: cost.costEstimated,
       primaryModel: cost.primaryModel,
       tokenBreakdown: cost.tokenBreakdown,
+      ...(ctx.contextTokens !== undefined ? ctx : {}),
     };
   });
 }
