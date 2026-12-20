@@ -3,6 +3,7 @@ import {
   detectCollisions,
   detectStaleWork,
   computeEfficiency,
+  computeSessionContext,
   buildAgentTasks,
 } from '../../src/engine/rework.js';
 
@@ -298,5 +299,92 @@ describe('rework & collision engine', () => {
     expect(tel.thrashCallouts[0].reworkUsd).toBeCloseTo(0.3, 6);
     expect(tel.thrashCallouts[0].reworkCostLabel).toBe('$0.30');
     expect(tel.thrashCallouts[0].detail).toContain('$0.30');
+  });
+
+  it('computes latest-turn context occupancy and handles zero-token sessions cleanly', () => {
+    const ctx = computeSessionContext({
+      id: 's1',
+      name: 'claude-1',
+      tool: 'claude',
+      active: true,
+      editedFiles: [],
+      totalTokens: 200_000,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-19T23:00:00Z',
+      turns: [
+        {
+          model: 'claude-sonnet-4',
+          inputTokens: 10_000,
+          outputTokens: 500,
+          cacheReadTokens: 20_000,
+          cacheWriteTokens: 0,
+        },
+        {
+          model: 'claude-sonnet-4',
+          inputTokens: 4_000,
+          outputTokens: 800,
+          cacheReadTokens: 138_000,
+          cacheWriteTokens: 0,
+        },
+      ],
+    });
+    expect(ctx.contextTokens).toBe(142_000);
+    expect(ctx.contextWindow).toBe(200_000);
+    expect(ctx.contextPct).toBe(71);
+    expect(ctx.contextLabel).toBe('142k/200k');
+
+    // 1M explicit window override (e.g. from Claude statusLine)
+    const agents = buildAgentTasks(
+      [
+        {
+          id: 's1m',
+          name: 'claude-1m',
+          tool: 'claude',
+          active: true,
+          editedFiles: [],
+          totalTokens: 250_000,
+          failedToolRuns: 0,
+          log: [],
+          parseWarnings: 0,
+          updatedAt: '2026-12-19T23:00:00Z',
+          turns: [
+            {
+              model: 'claude-opus-4-6',
+              inputTokens: 10_000,
+              outputTokens: 500,
+              cacheReadTokens: 240_000,
+              cacheWriteTokens: 0,
+            },
+          ],
+        },
+      ],
+      new Set(),
+      undefined,
+      undefined,
+      { s1m: 1_000_000 },
+    );
+    expect(agents[0].contextTokens).toBe(250_000);
+    expect(agents[0].contextWindow).toBe(1_000_000);
+    expect(agents[0].contextPct).toBe(25);
+    expect(agents[0].contextLabel).toBe('250k/1M');
+
+    const emptyCtx = computeSessionContext({
+      id: 's2',
+      name: 'agy-2',
+      tool: 'agy',
+      active: true,
+      editedFiles: [],
+      totalTokens: 0,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-19T23:00:00Z',
+      turns: [],
+    });
+    expect(emptyCtx.contextTokens).toBeUndefined();
+    expect(emptyCtx.contextPct).toBeUndefined();
+    expect(emptyCtx.contextLabel).toBeUndefined();
   });
 });

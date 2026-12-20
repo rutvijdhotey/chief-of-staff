@@ -105,6 +105,34 @@ export interface AgentTask {
   costEstimated?: boolean;
   primaryModel?: string;
   tokenBreakdown?: SessionTokenBreakdown;
+  contextTokens?: number;
+  contextWindow?: number;
+  contextPct?: number;
+  contextLabel?: string;
+}
+
+export interface LimitWindow {
+  usedPct?: number;
+  remainingPct?: number;
+  resetsAt?: string;
+  resetLabel?: string;
+  tokens: number;
+  usd: number;
+  usdEstimated: boolean;
+  label: string;
+  stale?: boolean;
+}
+
+export interface HarnessCapacity {
+  source: 'statusline' | 'local-budget' | 'rollup';
+  session5h: LimitWindow;
+  weekly7d: LimitWindow;
+  updatedAt?: string;
+}
+
+export interface CapacityTelemetry {
+  claude: HarnessCapacity;
+  agy: HarnessCapacity;
 }
 
 export interface ThrashCallout {
@@ -242,4 +270,5 @@ export interface ProjectSnapshot {
   moves: ExecutiveMove[];
   progress: ProjectProgress;
   telemetry: EfficiencyTelemetry;
+  capacity?: CapacityTelemetry;
 }

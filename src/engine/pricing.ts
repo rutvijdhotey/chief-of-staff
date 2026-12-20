@@ -8,6 +8,8 @@ export interface ModelRate {
   outputPer1M: number;
   cacheReadPer1M: number;
   cacheWritePer1M: number;
+  /** Default context window size in tokens. */
+  contextWindow?: number;
   /** True when rate is a fallback or preview/internal tier estimate rather than an exact published API rate. */
   estimated?: boolean;
 }
@@ -92,6 +94,16 @@ function isValidRateNumber(val: unknown): val is number {
   return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 1_000_000;
 }
 
+function isValidContextWindow(val: unknown): val is number {
+  return (
+    typeof val === 'number' &&
+    Number.isFinite(val) &&
+    Number.isInteger(val) &&
+    val >= 1_000 &&
+    val <= 10_000_000
+  );
+}
+
 export function defaultPricingOverridesPath(): string {
   return join(homedir(), '.cos-dash', 'pricing.json');
 }
@@ -137,6 +149,7 @@ export async function loadPricingOverrides(
       outputPer1M: obj.outputPer1M,
       cacheReadPer1M,
       cacheWritePer1M,
+      ...(isValidContextWindow(obj.contextWindow) ? { contextWindow: obj.contextWindow } : {}),
       estimated: false,
     };
   }
@@ -208,6 +221,48 @@ export function computeTurnCost(
     estimated: rate.estimated,
     matchedModel: rate.matchedModel,
   };
+}
+
+export function resolveContextWindow(
+  model: string | undefined,
+  tool: ToolKind,
+  overrides?: PricingOverrides,
+  explicitWindow?: number,
+): number {
+  if (isValidContextWindow(explicitWindow)) {
+    return explicitWindow;
+  }
+  const norm = typeof model === 'string' ? model.trim().toLowerCase() : '';
+  const isExplicit1mModel = Boolean(norm && /(\[1m\]|-1m\b)/i.test(norm));
+  if (norm && overrides) {
+    const overridePrefixes = Object.keys(overrides).sort((a, b) => b.length - a.length);
+    for (const prefix of overridePrefixes) {
+      if (norm.startsWith(prefix) && isValidContextWindow(overrides[prefix]?.contextWindow)) {
+        // Do not let a non-1m base-model override clobber an explicit 1M-context model suffix
+        if (isExplicit1mModel && !/(\[1m\]|-1m\b)/i.test(prefix)) {
+          continue;
+        }
+        return overrides[prefix].contextWindow!;
+      }
+    }
+  }
+  if (isExplicit1mModel) {
+    return 1_000_000;
+  }
+  if (norm) {
+    for (const [prefix, rate] of SORTED_BUILTIN_RATES) {
+      if (norm.startsWith(prefix) && isValidContextWindow(rate.contextWindow)) {
+        return rate.contextWindow!;
+      }
+    }
+    if (norm.startsWith('gemini-')) {
+      return 1_000_000;
+    }
+    if (norm.startsWith('claude-')) {
+      return 200_000;
+    }
+  }
+  return tool === 'claude' ? 200_000 : 1_000_000;
 }
 
 export function formatCostUsd(usd: number, estimated = false): string {
