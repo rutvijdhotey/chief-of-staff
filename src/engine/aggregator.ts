@@ -15,6 +15,14 @@ import {
 } from '../collectors/git-gh.js';
 import { detectProjectProgress } from '../collectors/tracker.js';
 import {
+  collectAccountRollingUsage,
+  computeCapacityTelemetry,
+  loadCapturedRateLimits,
+  loadManualLimits,
+  type RollingHarnessUsage,
+} from '../collectors/limits.js';
+import { loadPricingOverrides } from './pricing.js';
+import {
   buildAgentTasks,
   computeEfficiency,
   detectCollisions,
@@ -43,6 +51,7 @@ export interface CosAggregatorOptions {
   cacheDir?: string;
   staleHours?: number;
   antigravityBrainDir?: string;
+  claudeProjectsRoot?: string;
 }
 
 export class CosAggregator {
@@ -51,9 +60,15 @@ export class CosAggregator {
   private readonly cacheDir: string;
   private readonly staleHours: number;
   private readonly antigravityBrainDir: string;
+  private readonly claudeProjectsRoot?: string;
   private readonly dedupEngines = new Map<string, DedupEngine>();
   private hookEvents: HookEvent[] = [];
   private registryQueue: Promise<unknown> = Promise.resolve();
+  private rollingCache?: {
+    fetchedAtMs: number;
+    data: { claude: RollingHarnessUsage; agy: RollingHarnessUsage };
+  };
+  private rollingInFlight?: Promise<{ claude: RollingHarnessUsage; agy: RollingHarnessUsage }>;
 
   constructor(opts: CosAggregatorOptions) {
     this.projects = Array.from(new Set(opts.projects.map(normalizeInitialProjectPath)));
@@ -62,6 +77,7 @@ export class CosAggregator {
     this.staleHours = opts.staleHours ?? 16;
     this.antigravityBrainDir =
       opts.antigravityBrainDir ?? join(homedir(), '.gemini', 'antigravity', 'brain');
+    this.claudeProjectsRoot = opts.claudeProjectsRoot;
   }
 
   private enqueueRegistryOp<T>(fn: () => Promise<T>): Promise<T> {
@@ -206,8 +222,44 @@ export class CosAggregator {
       return true;
     });
 
-    const telemetry = computeEfficiency(sessions, prData.merged.length);
-    const agents = buildAgentTasks(sessions, collidingFiles, collidingSessionIds);
+    const pricingOverrides = await loadPricingOverrides();
+    const nowMs = Date.now();
+    const cacheAge = this.rollingCache ? nowMs - this.rollingCache.fetchedAtMs : -1;
+    const rollingPromise =
+      this.rollingCache && cacheAge >= 0 && cacheAge < 30_000
+        ? Promise.resolve(this.rollingCache.data)
+        : (this.rollingInFlight ??= collectAccountRollingUsage({
+            nowMs,
+            claudeProjectsRoot: this.claudeProjectsRoot,
+            antigravityBrainDir: this.antigravityBrainDir,
+            pricingOverrides,
+          })
+            .then((data) => {
+              this.rollingCache = { fetchedAtMs: Date.now(), data };
+              return data;
+            })
+            .finally(() => {
+              this.rollingInFlight = undefined;
+            }));
+    const [capturedLimits, manualLimits, rolling] = await Promise.all([
+      loadCapturedRateLimits(join(this.cacheDir, 'rate-limits.json')),
+      loadManualLimits(join(this.cacheDir, 'limits.json')),
+      rollingPromise,
+    ]);
+    const capacity = computeCapacityTelemetry({
+      nowMs,
+      captured: capturedLimits,
+      manualLimits,
+      rolling,
+    });
+    const telemetry = computeEfficiency(sessions, prData.merged.length, new Date(nowMs), pricingOverrides);
+    const agents = buildAgentTasks(
+      sessions,
+      collidingFiles,
+      collidingSessionIds,
+      pricingOverrides,
+      capturedLimits?.sessionContextWindows,
+    );
 
     const scopedHooks = this.hookEvents.filter(
       (ev) => !ev.repoPath || resolve(ev.repoPath) === target,
@@ -241,6 +293,7 @@ export class CosAggregator {
       moves,
       progress,
       telemetry,
+      capacity,
     };
   }
 

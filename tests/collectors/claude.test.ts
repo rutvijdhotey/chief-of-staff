@@ -115,4 +115,32 @@ describe('claude collector', () => {
     expect(sessions[0].id).toBe('recent-live');
     expect(sessions.length).toBeLessThanOrEqual(12);
   });
+
+  it('extracts per-turn model and bucketed token usage (input, output, cache_read, cache_creation)', () => {
+    const jsonl = JSON.stringify({
+      type: 'assistant',
+      timestamp: '2026-12-18T10:00:00Z',
+      message: {
+        model: 'claude-sonnet-4-6',
+        usage: {
+          input_tokens: 18_000,
+          output_tokens: 2_000,
+          cache_read_input_tokens: 180_000,
+          cache_creation_input_tokens: 5_000,
+        },
+        content: [{ type: 'text', text: 'Working on pricing.' }],
+      },
+    });
+    const session = parseClaudeJsonl(jsonl, 'sess_buckets', '/tmp/sess_buckets.jsonl');
+    expect(session.turns).toHaveLength(1);
+    expect(session.turns![0]).toMatchObject({
+      model: 'claude-sonnet-4-6',
+      inputTokens: 18_000,
+      outputTokens: 2_000,
+      cacheReadTokens: 180_000,
+      cacheWriteTokens: 5_000,
+      rework: false,
+    });
+    expect(session.turns![0].timestampMs).toBe(Date.parse('2026-12-18T10:00:00Z'));
+  });
 });

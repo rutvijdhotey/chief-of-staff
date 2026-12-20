@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { CosAggregator } from '../engine/aggregator.js';
+import { captureClaudeStatusLinePayload } from '../collectors/limits.js';
 import {
   loadRegisteredProjects,
   resolveCanonicalDir,
@@ -13,7 +14,12 @@ import {
 } from '../engine/registry.js';
 import { startCosServer } from '../server/http.js';
 import { runCosMcpServer } from '../mcp/server.js';
-import { installClaudeConfig, installClaudeSlashCommand, installMcpConfig } from './init.js';
+import {
+  defaultStatusLineChainPath,
+  installClaudeConfig,
+  installClaudeSlashCommand,
+  installMcpConfig,
+} from './init.js';
 import { assertLoopbackDaemonUrl, runTerminalCockpit } from './tui.js';
 import type { HarnessFilter } from './tui-render.js';
 
@@ -90,7 +96,12 @@ async function printBrief(repoPath: string): Promise<void> {
     `cos:// ${snap.project} (${snap.branch})`,
     `Progress : ${snap.progress.overallPct}% (${snap.progress.ticketsDone}/${snap.progress.ticketsTotal}) [${snap.progress.sourceOfTruth}]`,
     `Queue    : ${snap.needsMe.length} Needs Me · ${snap.autoResolved.length} Auto-resolved · ${snap.prsOpen.length} Open PRs · ${snap.prsMerged.length} Shipped 24h`,
-    `Burn     : ${snap.telemetry.spend24h} (${snap.telemetry.tokens24h} tok) · ${snap.telemetry.efficiencyPct}% eff / ${snap.telemetry.reworkPct}% rework`,
+    `Burn 24h : ${snap.telemetry.spend24h} (${snap.telemetry.tokens24h} tok) · ${snap.telemetry.efficiencyPct}% eff / ${snap.telemetry.reworkPct}% rework`,
+    ...(snap.capacity
+      ? [
+          `Capacity : Claude 5h ${snap.capacity.claude.session5h.label} · 7d ${snap.capacity.claude.weekly7d.label} | Agy 5h ${snap.capacity.agy.session5h.label} · 7d ${snap.capacity.agy.weekly7d.label}`,
+        ]
+      : []),
     'Next 3 Moves:',
     ...(snap.moves.length
       ? snap.moves.map((m, i) => `  ${i + 1}. ${m.label}`)
@@ -323,6 +334,93 @@ async function relayHook(eventName: string, endpointArg?: string): Promise<void>
   }
 }
 
+async function loadSafeStatusLineChain(chainPath: string): Promise<string | null> {
+  try {
+    const info = await lstat(chainPath);
+    if (!info.isFile() || info.size > 4096) return null;
+    const raw = await readFile(chainPath, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const cmd = (parsed as Record<string, unknown>).command;
+    return typeof cmd === 'string' && cmd.trim() ? cmd.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function runStatusLine(useChain: boolean): Promise<void> {
+  const MAX_BYTES = 64 * 1024;
+  const shouldChain = useChain && process.env.COS_STATUSLINE_CHAINED !== '1';
+  const chainCmd = shouldChain ? await loadSafeStatusLineChain(defaultStatusLineChainPath()) : null;
+
+  let child: ReturnType<typeof spawn> | null = null;
+  let childDone: Promise<void> | null = null;
+  if (chainCmd) {
+    try {
+      child = spawn('/bin/sh', ['-c', chainCmd], {
+        stdio: ['pipe', 'inherit', 'inherit'],
+        env: { ...process.env, COS_STATUSLINE_CHAINED: '1' },
+      });
+      childDone = new Promise<void>((resolveDone) => {
+        child!.on('error', () => resolveDone());
+        child!.on('close', () => resolveDone());
+      });
+      if (child.stdin) {
+        child.stdin.on('error', () => {});
+      }
+    } catch {
+      child = null;
+      childDone = null;
+    }
+  }
+
+  let captureBuf: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  let exceeded = false;
+  if (!process.stdin.isTTY) {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      for await (const chunk of process.stdin) {
+        const buf = Buffer.from(chunk);
+        if (child?.stdin && !child.stdin.destroyed) {
+          child.stdin.write(buf);
+        }
+        total += buf.length;
+        if (total <= MAX_BYTES) {
+          chunks.push(buf);
+        } else {
+          exceeded = true;
+          if (!child) {
+            process.stdin.pause();
+            break;
+          }
+        }
+      }
+      if (!exceeded && total > 0) {
+        captureBuf = Buffer.concat(chunks);
+      }
+    } catch {
+      // Fail open on stdin stream errors
+    }
+  }
+
+  if (child?.stdin && !child.stdin.destroyed) {
+    child.stdin.end();
+  }
+
+  if (captureBuf.length > 0) {
+    try {
+      await captureClaudeStatusLinePayload(captureBuf.toString('utf8'));
+    } catch {
+      // Fail open so Claude Code's status bar never breaks
+    }
+  }
+
+  if (childDone) {
+    await childDone;
+  }
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const cmd = args[0] ?? 'brief';
@@ -378,6 +476,11 @@ async function main(): Promise<void> {
       const epIdx = args.indexOf('--endpoint');
       const endpoint = epIdx >= 0 ? args[epIdx + 1] : undefined;
       await relayHook(eventName, endpoint);
+      break;
+    }
+    case 'statusline': {
+      const useChain = args.includes('--chain');
+      await runStatusLine(useChain);
       break;
     }
     default:

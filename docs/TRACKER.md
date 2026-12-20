@@ -3,7 +3,7 @@
 ## 1. Current phase
 
 **Phase:** v1 + D13/D14/D15 + Dogfood Polish Live on `main` · Ready for Next Slice
-**Next free IDs:** Decision `D16`, Idea `F6`
+**Next free IDs:** Decision `D18`, Idea `F6`
 
 ## 2. Documents
 
@@ -21,7 +21,7 @@ None.
 
 ## 4. Decided
 
-Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `docs/ARCHITECTURE.md` §1 for full details.
+Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, D17. See `docs/ARCHITECTURE.md` §1 for full details.
 
 ## 5. Plans
 
@@ -35,7 +35,7 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `
 
 ## 6. Next actions
 
-- [ ] Collect any new dogfooding feedback from daily use in Notebound/Claude Code, then pick the next slice from `docs/FUTURE-IDEAS.md` (`F1`–`F5`), ticket via `to-tickets`, and build on a feature branch (handoff: `docs/handoffs/2026-12-13-dogfood-polish-and-next-slice.md`).
+- [ ] Review & merge PR #12 (`fix/context-limits-dogfood` → `main`: https://github.com/rutvijdhotey/chief-of-staff/pull/12 — unblocks 1M Claude context display in `cos watch`/`cos open` on `main`), rebuild `/opt/homebrew/bin/cos` on `main`, and optionally verify a Claude Code CLI turn populates `~/.cos-dash/rate-limits.json` (handoff: `docs/handoffs/2026-12-19-post-pr12-next-slice.md`).
 
 ## Changelog
 
@@ -52,3 +52,6 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15. See `
 | 2026-12-13 | D15: adopted native TS parser for docs.py ticket-table progress and drift/blocked alerts in cos open + cos watch. |
 | 2026-12-13 | Implemented D15 Tickets 01–03 on `feat/docs-progress` (`src/types.ts`, `src/collectors/tracker.ts`, `src/engine/aggregator.ts`, `src/engine/dedup.ts`, `web/render.ts`, `web/main.ts`, `web/styles.css`, `src/cli/tui-render.ts`), fixed all 6 security + 4 adversarial review findings, verified 70/70 tests + `cos open` browser UI + live `cos watch` output, and opened PR. |
 | 2026-12-13 | Merged PR #3 (D15) and shipped 3 dogfooding polish PRs into `main`: PR #4 (10m collision window, active-only agent counts + dimmed `Done` rows, live `update_focus` for active Antigravity sessions), PR #5 (clear `Stop`/stale/superseded Claude hooks, show conversation summary in `NEEDS ME`, rename `ALTITUDE` → `PROGRESS`), and PR #6 (`/learn`: deterministic Antigravity repo ownership from file-tool paths to prevent cross-repo leakage). Rebuilt `/opt/homebrew/bin/cos` on `main` (79/79 tests passing). |
+| 2026-12-18 | D16: session-first model-aware bucketed cost telemetry (amends D8). |
+| 2026-12-19 | D17: per-chat context occupancy, passive Claude statusLine capture, and account-wide 5h/7d capacity limits (`feat/context-and-limits`). |
+| 2026-12-19 | PR #12 (`fix/context-limits-dogfood`): inferred 1M Claude context window when observed turn tokens exceed 200k (`src/engine/pricing.ts`, `src/engine/rework.ts`); verified `~/.claude/settings.json` `statusLine` wiring and confirmed active Claude Desktop sessions do not invoke CLI `statusLine` or write local numeric quota state (119/119 tests, live `cos watch` + `cos open` verified). |

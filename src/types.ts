@@ -69,6 +69,24 @@ export interface MergedPrItem {
   url?: string;
 }
 
+export interface TurnUsage {
+  timestampMs?: number;
+  model?: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  rework?: boolean;
+}
+
+export interface SessionTokenBreakdown {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+}
+
 export interface AgentTask {
   id: string;
   name: string;
@@ -82,6 +100,39 @@ export interface AgentTask {
   progressPct: number;
   updatedAt: string;
   deepLink?: string;
+  costUsd?: number;
+  costLabel?: string;
+  costEstimated?: boolean;
+  primaryModel?: string;
+  tokenBreakdown?: SessionTokenBreakdown;
+  contextTokens?: number;
+  contextWindow?: number;
+  contextPct?: number;
+  contextLabel?: string;
+}
+
+export interface LimitWindow {
+  usedPct?: number;
+  remainingPct?: number;
+  resetsAt?: string;
+  resetLabel?: string;
+  tokens: number;
+  usd: number;
+  usdEstimated: boolean;
+  label: string;
+  stale?: boolean;
+}
+
+export interface HarnessCapacity {
+  source: 'statusline' | 'local-budget' | 'rollup';
+  session5h: LimitWindow;
+  weekly7d: LimitWindow;
+  updatedAt?: string;
+}
+
+export interface CapacityTelemetry {
+  claude: HarnessCapacity;
+  agy: HarnessCapacity;
 }
 
 export interface ThrashCallout {
@@ -91,10 +142,13 @@ export interface ThrashCallout {
   file: string;
   detail: string;
   reworkTokens: number;
+  reworkUsd?: number;
+  reworkCostLabel?: string;
 }
 
 export interface EfficiencyTelemetry {
   spend24h: string;
+  spendEstimated?: boolean;
   tokens24h: string;
   claudeSpend: string;
   agySpend: string;
@@ -186,6 +240,7 @@ export interface RawSession {
   fileLastEditedAt?: Record<string, number>;
   totalTokens: number;
   reworkTokens?: number;
+  turns?: TurnUsage[];
   failedToolRuns: number;
   pendingQuestion?: string;
   recentUserAnswers?: string[];
@@ -215,4 +270,5 @@ export interface ProjectSnapshot {
   moves: ExecutiveMove[];
   progress: ProjectProgress;
   telemetry: EfficiencyTelemetry;
+  capacity?: CapacityTelemetry;
 }

@@ -3,6 +3,7 @@ import {
   detectCollisions,
   detectStaleWork,
   computeEfficiency,
+  computeSessionContext,
   buildAgentTasks,
 } from '../../src/engine/rework.js';
 
@@ -198,6 +199,254 @@ describe('rework & collision engine', () => {
     };
     const tel = computeEfficiency([oldSession, recentSession], 1, now);
     expect(tel.tokens24h).toBe('100k');
-    expect(tel.spend24h).toBe('$0.60');
+    // Fallback rate for claude input ($3/1M) on 100k tokens = ~$0.30 (estimated)
+    expect(tel.spend24h).toBe('~$0.30');
+    expect(tel.spendEstimated).toBe(true);
+  });
+
+  it('computes full-lifetime per-session cost on AgentTask while keeping spend24h strictly per-turn (D16)', () => {
+    const now = new Date('2026-12-18T12:00:00Z');
+    const threeDaysAgoMs = Date.parse('2026-12-15T10:00:00Z');
+    const oneHourAgoMs = Date.parse('2026-12-18T11:00:00Z');
+
+    const multiDayClaude = {
+      id: 'multi-day',
+      name: 'claude-multi',
+      tool: 'claude' as const,
+      active: true,
+      editedFiles: ['src/app.ts'],
+      totalTokens: 1_200_000,
+      failedToolRuns: 0,
+      turns: [
+        // 3 days ago: 1M input on Sonnet 4.6 = $3.00 (should NOT bleed into 24h spend!)
+        {
+          timestampMs: threeDaysAgoMs,
+          model: 'claude-sonnet-4-6',
+          inputTokens: 1_000_000,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        // 1 hour ago: 180k cache read + 18k input + 2k output on Sonnet 4.6 = $0.138
+        {
+          timestampMs: oneHourAgoMs,
+          model: 'claude-sonnet-4-6',
+          inputTokens: 18_000,
+          outputTokens: 2_000,
+          cacheReadTokens: 180_000,
+          cacheWriteTokens: 0,
+        },
+      ],
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-18T11:00:00Z',
+    };
+
+    const tel = computeEfficiency([multiDayClaude], 1, now);
+    // 24h rollup only counts the 200k turn from 1 hour ago ($0.14), not the 3-day-old $3.00 turn!
+    expect(tel.tokens24h).toBe('200k');
+    expect(tel.spend24h).toBe('$0.14');
+    expect(tel.spendEstimated).toBe(false);
+
+    // Per-session AgentTask carries full lifetime cost ($3.00 + $0.138 = $3.14)
+    const agents = buildAgentTasks([multiDayClaude], new Set());
+    expect(agents).toHaveLength(1);
+    expect(agents[0].costUsd).toBeCloseTo(3.138, 6);
+    expect(agents[0].costLabel).toBe('$3.14');
+    expect(agents[0].costEstimated).toBe(false);
+    expect(agents[0].primaryModel).toBe('claude-sonnet-4-6');
+    expect(agents[0].tokenBreakdown?.cacheReadTokens).toBe(180_000);
+  });
+
+  it('includes rework USD in thrash callouts', () => {
+    const now = new Date('2026-12-18T12:00:00Z');
+    const recentMs = Date.parse('2026-12-18T11:30:00Z');
+    const thrashSession = {
+      id: 'thrash-1',
+      name: 'claude-loop',
+      tool: 'claude' as const,
+      active: true,
+      editedFiles: ['src/auth.ts'],
+      fileEditCounts: { 'src/auth.ts': 5 },
+      totalTokens: 200_000,
+      failedToolRuns: 4,
+      turns: [
+        {
+          timestampMs: recentMs,
+          model: 'claude-sonnet-4-6',
+          inputTokens: 100_000,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          rework: false,
+        },
+        {
+          timestampMs: recentMs + 1000,
+          model: 'claude-sonnet-4-6',
+          inputTokens: 100_000,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          rework: true,
+        },
+      ],
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-18T11:30:01Z',
+    };
+    const tel = computeEfficiency([thrashSession], 0, now);
+    expect(tel.thrashCallouts).toHaveLength(1);
+    expect(tel.thrashCallouts[0].reworkUsd).toBeCloseTo(0.3, 6);
+    expect(tel.thrashCallouts[0].reworkCostLabel).toBe('$0.30');
+    expect(tel.thrashCallouts[0].detail).toContain('$0.30');
+  });
+
+  it('computes latest-turn context occupancy and handles zero-token sessions cleanly', () => {
+    const ctx = computeSessionContext({
+      id: 's1',
+      name: 'claude-1',
+      tool: 'claude',
+      active: true,
+      editedFiles: [],
+      totalTokens: 200_000,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-19T23:00:00Z',
+      turns: [
+        {
+          model: 'claude-sonnet-4',
+          inputTokens: 10_000,
+          outputTokens: 500,
+          cacheReadTokens: 20_000,
+          cacheWriteTokens: 0,
+        },
+        {
+          model: 'claude-sonnet-4',
+          inputTokens: 4_000,
+          outputTokens: 800,
+          cacheReadTokens: 138_000,
+          cacheWriteTokens: 0,
+        },
+      ],
+    });
+    expect(ctx.contextTokens).toBe(142_000);
+    expect(ctx.contextWindow).toBe(200_000);
+    expect(ctx.contextPct).toBe(71);
+    expect(ctx.contextLabel).toBe('142k/200k');
+
+    // 1M explicit window override (e.g. from Claude statusLine)
+    const agents = buildAgentTasks(
+      [
+        {
+          id: 's1m',
+          name: 'claude-1m',
+          tool: 'claude',
+          active: true,
+          editedFiles: [],
+          totalTokens: 250_000,
+          failedToolRuns: 0,
+          log: [],
+          parseWarnings: 0,
+          updatedAt: '2026-12-19T23:00:00Z',
+          turns: [
+            {
+              model: 'claude-opus-4-6',
+              inputTokens: 10_000,
+              outputTokens: 500,
+              cacheReadTokens: 240_000,
+              cacheWriteTokens: 0,
+            },
+          ],
+        },
+      ],
+      new Set(),
+      undefined,
+      undefined,
+      { s1m: 1_000_000 },
+    );
+    expect(agents[0].contextTokens).toBe(250_000);
+    expect(agents[0].contextWindow).toBe(1_000_000);
+    expect(agents[0].contextPct).toBe(25);
+    expect(agents[0].contextLabel).toBe('250k/1M');
+
+    const emptyCtx = computeSessionContext({
+      id: 's2',
+      name: 'agy-2',
+      tool: 'agy',
+      active: true,
+      editedFiles: [],
+      totalTokens: 0,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-19T23:00:00Z',
+      turns: [],
+    });
+    expect(emptyCtx.contextTokens).toBeUndefined();
+    expect(emptyCtx.contextPct).toBeUndefined();
+    expect(emptyCtx.contextLabel).toBeUndefined();
+  });
+
+  it('infers 1M window for Claude sessions whose context tokens exceed 200k without statusLine or [1m] suffix', () => {
+    const ctx = computeSessionContext({
+      id: 's-1m-inferred',
+      name: 'claude-5-5',
+      tool: 'claude',
+      active: true,
+      editedFiles: [],
+      totalTokens: 296_280,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-19T17:06:00Z',
+      turns: [
+        {
+          model: 'claude-sonnet-5-5',
+          inputTokens: 2,
+          outputTokens: 601,
+          cacheReadTokens: 295_402,
+          cacheWriteTokens: 275,
+        },
+      ],
+    });
+    expect(ctx.contextTokens).toBe(295_679);
+    expect(ctx.contextWindow).toBe(1_000_000);
+    expect(ctx.contextPct).toBe(30);
+    expect(ctx.contextLabel).toBe('296k/1M');
+
+    // Post-compaction turn stays on 1M window when an earlier turn in the same session exceeded 200k
+    const compacted = computeSessionContext({
+      id: 's-1m-compacted',
+      name: 'claude-5-5-compacted',
+      tool: 'claude',
+      active: true,
+      editedFiles: [],
+      totalTokens: 350_000,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-19T17:06:00Z',
+      turns: [
+        {
+          model: 'claude-opus-5-5',
+          inputTokens: 100,
+          outputTokens: 400,
+          cacheReadTokens: 250_000,
+          cacheWriteTokens: 0,
+        },
+        {
+          model: 'claude-opus-5-5',
+          inputTokens: 100,
+          outputTokens: 300,
+          cacheReadTokens: 79_900,
+          cacheWriteTokens: 0,
+        },
+      ],
+    });
+    expect(compacted.contextTokens).toBe(80_000);
+    expect(compacted.contextWindow).toBe(1_000_000);
+    expect(compacted.contextPct).toBe(8);
+    expect(compacted.contextLabel).toBe('80k/1M');
   });
 });
