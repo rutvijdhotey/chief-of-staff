@@ -390,14 +390,22 @@ function renderCapacityPills(cap: ProjectSnapshot['capacity']): string {
   if (!cap) return '';
   const pills: string[] = [];
   const cl = cap.claude;
-  if (cl.session5h.usedPct !== undefined) {
+  if (cl.session5h.stale) {
+    pills.push(
+      `<span class="badge badge-neutral mono" title="Claude 5h session limit is resetting">5h resetting</span>`,
+    );
+  } else if (cl.session5h.usedPct !== undefined) {
     const resetPart = cl.session5h.resetLabel ? ` (${escapeHtml(cl.session5h.resetLabel)})` : '';
     const leftNote = cl.session5h.remainingPct !== undefined ? `${cl.session5h.remainingPct}% left` : '';
     pills.push(
       `<span class="badge ${limitBadgeClass(cl.session5h.usedPct)} mono" title="Claude 5h session limit (${escapeHtml(leftNote)})">5h ${cl.session5h.usedPct}%${resetPart}</span>`,
     );
   }
-  if (cl.weekly7d.usedPct !== undefined) {
+  if (cl.weekly7d.stale) {
+    pills.push(
+      `<span class="badge badge-neutral mono" title="Claude 7d weekly limit is resetting">7d resetting</span>`,
+    );
+  } else if (cl.weekly7d.usedPct !== undefined) {
     const resetPart = cl.weekly7d.resetLabel ? ` · resets ${escapeHtml(cl.weekly7d.resetLabel)}` : '';
     const leftNote = cl.weekly7d.remainingPct !== undefined ? `${cl.weekly7d.remainingPct}% left` : '';
     pills.push(

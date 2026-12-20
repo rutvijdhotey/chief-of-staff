@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -108,7 +108,7 @@ describe('limits collector & capacity telemetry', () => {
     expect(fresh.agy.source).toBe('rollup');
     expect(fresh.agy.session5h.usedPct).toBeUndefined();
 
-    // Expired reset timestamp marks window stale instead of showing stale high %
+    // Expired reset timestamp marks window stale and omits old high %
     const expired = computeCapacityTelemetry({
       nowMs,
       captured: {
@@ -121,6 +121,66 @@ describe('limits collector & capacity telemetry', () => {
     });
     expect(expired.claude.session5h.stale).toBe(true);
     expect(expired.claude.session5h.resetLabel).toBe('resetting');
+    expect(expired.claude.session5h.usedPct).toBeUndefined();
+    expect(expired.claude.session5h.remainingPct).toBeUndefined();
+    expect(expired.claude.session5h.label).toBe('resetting');
+  });
+
+  it('serializes concurrent captureClaudeStatusLinePayload writes without dropping sessions', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-limits-conc-'));
+    tempDirs.push(dir);
+    const filePath = join(dir, 'rate-limits.json');
+    const now = new Date('2026-12-19T12:00:00Z');
+
+    await Promise.all([
+      captureClaudeStatusLinePayload(
+        JSON.stringify({ session_id: 'sess-a', context_window: { context_window_size: 1_000_000 } }),
+        filePath,
+        now,
+      ),
+      captureClaudeStatusLinePayload(
+        JSON.stringify({ session_id: 'sess-b', context_window: { context_window_size: 200_000 } }),
+        filePath,
+        now,
+      ),
+    ]);
+
+    const loaded = await loadCapturedRateLimits(filePath);
+    expect(loaded?.sessionContextWindows['sess-a']).toBe(1_000_000);
+    expect(loaded?.sessionContextWindows['sess-b']).toBe(200_000);
+  });
+
+  it('skips symlinks and does not attribute old undated turns to 5h via mtime when dated turns exist', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-limits-sec-'));
+    tempDirs.push(dir);
+    const claudeRoot = join(dir, 'claude-projects');
+    await mkdir(join(claudeRoot, 'proj-a'), { recursive: true });
+    const nowMs = Date.parse('2026-12-19T12:00:00Z');
+    const t10d = new Date(nowMs - 10 * 86400 * 1000).toISOString();
+    const t1h = new Date(nowMs - 3600 * 1000).toISOString();
+
+    // File with an old dated line, an undated line after it, and a recent 1h line
+    await writeFile(
+      join(claudeRoot, 'proj-a', 'mixed.jsonl'),
+      [
+        JSON.stringify({ timestamp: t10d, type: 'assistant', message: { model: 'claude-sonnet-4', usage: { input_tokens: 50_000, output_tokens: 0 } } }),
+        JSON.stringify({ type: 'assistant', message: { model: 'claude-sonnet-4', usage: { input_tokens: 40_000, output_tokens: 0 } } }),
+        JSON.stringify({ timestamp: t1h, type: 'assistant', message: { model: 'claude-sonnet-4', usage: { input_tokens: 1_000, output_tokens: 0 } } }),
+      ].join('\n'),
+      'utf8',
+    );
+    // Symlink should be skipped
+    const external = join(dir, 'external.jsonl');
+    await writeFile(
+      external,
+      JSON.stringify({ timestamp: t1h, type: 'assistant', message: { model: 'claude-sonnet-4', usage: { input_tokens: 77_000, output_tokens: 0 } } }),
+      'utf8',
+    );
+    await symlink(external, join(claudeRoot, 'proj-a', 'sym.jsonl'));
+
+    const rolling = await collectAccountRollingUsage({ nowMs, claudeProjectsRoot: claudeRoot, antigravityBrainDir: join(dir, 'none') });
+    expect(rolling.claude.tokens5h).toBe(1_000);
+    expect(rolling.claude.tokens7d).toBe(1_000);
   });
 
   it('falls back to local-budget when limits.json is configured, and rollup otherwise', async () => {

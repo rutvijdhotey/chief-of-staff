@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { CapacityTelemetry, HarnessCapacity, LimitWindow, ToolKind } from '../types.js';
@@ -39,7 +39,9 @@ export interface RollingHarnessUsage {
 }
 
 const MAX_STATUSLINE_BYTES = 64 * 1024;
+const MAX_TRANSCRIPT_BYTES = 20 * 1024 * 1024;
 const MAX_STORED_SESSIONS = 50;
+const LOCK_STALE_MS = 5_000;
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -114,11 +116,12 @@ export async function loadCapturedRateLimits(
 ): Promise<CapturedRateLimitsFile | null> {
   let raw: string;
   try {
+    const info = await lstat(filePath);
+    if (!info.isFile() || info.size > MAX_STATUSLINE_BYTES * 2) return null;
     raw = await readFile(filePath, 'utf8');
   } catch {
     return null;
   }
-  if (Buffer.byteLength(raw, 'utf8') > MAX_STATUSLINE_BYTES * 2) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -150,6 +153,37 @@ async function atomicWriteSecureJson(filePath: string, data: unknown): Promise<v
     await rm(tmpPath, { force: true }).catch(() => {});
     throw err;
   }
+}
+
+async function withFileLock<T>(filePath: string, fn: () => Promise<T>): Promise<T | null> {
+  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
+  const lockPath = `${filePath}.lock`;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      const handle = await open(lockPath, 'wx', 0o600);
+      await handle.close();
+      try {
+        return await fn();
+      } finally {
+        await rm(lockPath, { force: true }).catch(() => {});
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+        return null;
+      }
+      try {
+        const st = await lstat(lockPath);
+        if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+          await rm(lockPath, { force: true }).catch(() => {});
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  }
+  return null;
 }
 
 export async function captureClaudeStatusLinePayload(
@@ -194,34 +228,35 @@ export async function captureClaudeStatusLinePayload(
     return null;
   }
 
-  const existing = await loadCapturedRateLimits(filePath);
-  const mergedWindows: Record<string, number> = Object.create(null);
-  if (existing?.sessionContextWindows) {
-    for (const [k, v] of Object.entries(existing.sessionContextWindows)) {
-      if (!BLOCKED_KEYS.has(k)) mergedWindows[k] = v;
+  return withFileLock(filePath, async () => {
+    const existing = await loadCapturedRateLimits(filePath);
+    const mergedWindows: Record<string, number> = Object.create(null);
+    if (existing?.sessionContextWindows) {
+      for (const [k, v] of Object.entries(existing.sessionContextWindows)) {
+        if (!BLOCKED_KEYS.has(k)) mergedWindows[k] = v;
+      }
     }
-  }
-  if (sessionId && ctxWindowSize && !BLOCKED_KEYS.has(sessionId)) {
-    // Re-insert so it stays at the tail (most recent)
-    delete mergedWindows[sessionId];
-    mergedWindows[sessionId] = ctxWindowSize;
-  }
+    if (sessionId && ctxWindowSize && !BLOCKED_KEYS.has(sessionId)) {
+      delete mergedWindows[sessionId];
+      mergedWindows[sessionId] = ctxWindowSize;
+    }
 
-  const prunedWindows: Record<string, number> = Object.create(null);
-  const entries = Object.entries(mergedWindows);
-  for (const [k, v] of entries.slice(-MAX_STORED_SESSIONS)) {
-    prunedWindows[k] = v;
-  }
+    const prunedWindows: Record<string, number> = Object.create(null);
+    const entries = Object.entries(mergedWindows);
+    for (const [k, v] of entries.slice(-MAX_STORED_SESSIONS)) {
+      prunedWindows[k] = v;
+    }
 
-  const next: CapturedRateLimitsFile = {
-    updatedAt: now.toISOString(),
-    fiveHour: fiveHour ?? existing?.fiveHour,
-    sevenDay: sevenDay ?? existing?.sevenDay,
-    sessionContextWindows: prunedWindows,
-  };
+    const next: CapturedRateLimitsFile = {
+      updatedAt: now.toISOString(),
+      fiveHour: fiveHour ?? existing?.fiveHour,
+      sevenDay: sevenDay ?? existing?.sevenDay,
+      sessionContextWindows: prunedWindows,
+    };
 
-  await atomicWriteSecureJson(filePath, next);
-  return next;
+    await atomicWriteSecureJson(filePath, next);
+    return next;
+  });
 }
 
 function parsePositiveBudget(val: unknown): number | undefined {
@@ -253,6 +288,8 @@ export async function loadManualLimits(
 ): Promise<ManualLimitsConfig> {
   let raw: string;
   try {
+    const info = await lstat(filePath);
+    if (!info.isFile() || info.size > MAX_STATUSLINE_BYTES) return {};
     raw = await readFile(filePath, 'utf8');
   } catch {
     return {};
@@ -283,6 +320,7 @@ function accumulateTranscriptUsage(
   overrides?: PricingOverrides,
 ): void {
   const lines = content.split('\n');
+  let lastValidTsMs = 0;
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
@@ -302,7 +340,15 @@ function accumulateTranscriptUsage(
           ? entry.created_at
           : undefined;
     const parsedTs = tsStr ? Date.parse(tsStr) : Number.NaN;
-    const tsMs = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : fallbackMs;
+    if (Number.isFinite(parsedTs) && parsedTs > 0) {
+      lastValidTsMs = parsedTs;
+    }
+    const tsMs =
+      Number.isFinite(parsedTs) && parsedTs > 0
+        ? parsedTs
+        : lastValidTsMs > 0
+          ? lastValidTsMs
+          : fallbackMs;
     if (tsMs < cutoff7d) continue;
 
     let inputTokens = 0;
@@ -402,32 +448,38 @@ export async function collectAccountRollingUsage(
 
   // Claude projects: ~/.claude/projects/*/*.jsonl
   try {
-    const projDirs = await readdir(claudeRoot);
+    const projDirs = await readdir(claudeRoot, { withFileTypes: true });
     const candidates: Array<{ path: string; mtimeMs: number }> = [];
     await Promise.all(
-      projDirs.map(async (proj) => {
-        const projPath = join(claudeRoot, proj);
-        try {
-          const files = await readdir(projPath);
-          await Promise.all(
-            files
-              .filter((f) => f.endsWith('.jsonl'))
-              .map(async (f) => {
-                const full = join(projPath, f);
-                try {
-                  const info = await stat(full);
-                  if (info.mtimeMs >= cutoff7d) {
-                    candidates.push({ path: full, mtimeMs: info.mtimeMs });
+      projDirs
+        .filter((d) => d.isDirectory() && !d.isSymbolicLink())
+        .map(async (proj) => {
+          const projPath = join(claudeRoot, proj.name);
+          try {
+            const files = await readdir(projPath, { withFileTypes: true });
+            await Promise.all(
+              files
+                .filter((f) => f.isFile() && !f.isSymbolicLink() && f.name.endsWith('.jsonl'))
+                .map(async (f) => {
+                  const full = join(projPath, f.name);
+                  try {
+                    const info = await lstat(full);
+                    if (
+                      info.isFile() &&
+                      info.size <= MAX_TRANSCRIPT_BYTES &&
+                      info.mtimeMs >= cutoff7d
+                    ) {
+                      candidates.push({ path: full, mtimeMs: info.mtimeMs });
+                    }
+                  } catch {
+                    // skip vanished file
                   }
-                } catch {
-                  // skip vanished file
-                }
-              }),
-          );
-        } catch {
-          // skip non-directory entry
-        }
-      }),
+                }),
+            );
+          } catch {
+            // skip unreadable dir
+          }
+        }),
     );
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
     for (const file of candidates.slice(0, maxFiles)) {
@@ -452,20 +504,22 @@ export async function collectAccountRollingUsage(
 
   // Antigravity brain: ~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl
   try {
-    const convDirs = await readdir(agyBrain);
+    const convDirs = await readdir(agyBrain, { withFileTypes: true });
     const candidates: Array<{ path: string; mtimeMs: number }> = [];
     await Promise.all(
-      convDirs.map(async (convId) => {
-        const full = join(agyBrain, convId, '.system_generated', 'logs', 'transcript.jsonl');
-        try {
-          const info = await stat(full);
-          if (info.mtimeMs >= cutoff7d) {
-            candidates.push({ path: full, mtimeMs: info.mtimeMs });
+      convDirs
+        .filter((d) => d.isDirectory() && !d.isSymbolicLink())
+        .map(async (conv) => {
+          const full = join(agyBrain, conv.name, '.system_generated', 'logs', 'transcript.jsonl');
+          try {
+            const info = await lstat(full);
+            if (info.isFile() && info.size <= MAX_TRANSCRIPT_BYTES && info.mtimeMs >= cutoff7d) {
+              candidates.push({ path: full, mtimeMs: info.mtimeMs });
+            }
+          } catch {
+            // skip
           }
-        } catch {
-          // skip
-        }
-      }),
+        }),
     );
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
     for (const file of candidates.slice(0, maxFiles)) {
@@ -568,6 +622,17 @@ function buildHarnessCapacity(
         return buildWindowFromBudget(tokens, usd, usdEstimated);
       }
       const { resetLabel, stale } = formatResetCountdown(win.resetsAt, nowMs);
+      if (stale) {
+        return {
+          resetsAt: win.resetsAt,
+          resetLabel: resetLabel ?? 'resetting',
+          tokens,
+          usd,
+          usdEstimated,
+          label: 'resetting',
+          stale: true,
+        };
+      }
       const remainingPct = Math.max(0, 100 - win.usedPct);
       const label = resetLabel ? `${win.usedPct}% (${resetLabel})` : `${win.usedPct}%`;
       return {
@@ -579,7 +644,7 @@ function buildHarnessCapacity(
         usd,
         usdEstimated,
         label,
-        stale,
+        stale: false,
       };
     };
 

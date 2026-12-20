@@ -85,27 +85,42 @@ describe('cos init installer', () => {
     await expect(installClaudeSlashCommand(cmdPath, 'cos;rm -rf /')).rejects.toThrow();
   });
 
-  it('configures statusLine idempotently and wraps an existing user statusLine command without double-wrapping', async () => {
+  it('configures statusLine idempotently and stores pre-existing user statusLine command in 0o600 chain file without --chain-b64', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'cos-statusline-init-'));
     const settingsPath = join(dir, 'settings.json');
+    const chainPath = join(dir, 'statusline-chain.json');
     await writeFile(
       settingsPath,
       JSON.stringify({
-        statusLine: { type: 'command', command: 'jq -r .model.display_name' },
+        statusLine: { type: 'command', command: 'jq -r .model.display_name', padding: 0 },
       }),
       'utf8',
     );
 
-    await installClaudeConfig(settingsPath, 'http://127.0.0.1:4848/api/hooks/event', '/usr/local/bin/cos');
+    await installClaudeConfig(
+      settingsPath,
+      'http://127.0.0.1:4848/api/hooks/event',
+      '/usr/local/bin/cos',
+      chainPath,
+    );
     const first = JSON.parse(await readFile(settingsPath, 'utf8'));
     expect(first.statusLine.type).toBe('command');
-    expect(first.statusLine.command).toContain('/usr/local/bin/cos statusline');
-    expect(first.statusLine.command).toContain('--chain-b64');
-    expect(first.statusLine.command).toContain('# cos-statusline');
+    expect(first.statusLine.padding).toBe(0);
+    expect(first.statusLine.command).toBe('/usr/local/bin/cos statusline --chain # cos-statusline');
+    expect(first.statusLine.command).not.toContain('--chain-b64');
 
-    // Second run must be idempotent and preserve the exact same chain
-    await installClaudeConfig(settingsPath, 'http://127.0.0.1:4848/api/hooks/event', '/usr/local/bin/cos');
+    const chainData = JSON.parse(await readFile(chainPath, 'utf8'));
+    expect(chainData.command).toBe('jq -r .model.display_name');
+
+    // Second run must be idempotent and preserve the exact same chain file
+    await installClaudeConfig(
+      settingsPath,
+      'http://127.0.0.1:4848/api/hooks/event',
+      '/usr/local/bin/cos',
+      chainPath,
+    );
     const second = JSON.parse(await readFile(settingsPath, 'utf8'));
     expect(second.statusLine.command).toBe(first.statusLine.command);
+    expect(JSON.parse(await readFile(chainPath, 'utf8')).command).toBe('jq -r .model.display_name');
   });
 });

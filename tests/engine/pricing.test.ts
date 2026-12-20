@@ -139,5 +139,7 @@ describe('pricing engine (D16)', () => {
     );
     const overrides = await loadPricingOverrides(p);
     expect(resolveContextWindow('claude-sonnet-4-6', 'claude', overrides)).toBe(500_000);
+    // [1m] suffix must not be clobbered by a non-1m base-model override
+    expect(resolveContextWindow('claude-sonnet-4-6[1m]', 'claude', overrides)).toBe(1_000_000);
   });
 });

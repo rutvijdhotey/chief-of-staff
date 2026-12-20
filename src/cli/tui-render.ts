@@ -381,6 +381,7 @@ function renderPulseLines(
   width: number,
   p: Palette,
   showWorkflow = false,
+  compactCapacity = false,
 ): string[] {
   const lines: string[] = [];
 
@@ -434,30 +435,40 @@ function renderPulseLines(
 
   // Capacity & Limits
   if (snap.capacity) {
-    lines.push(sectionHeader('CAPACITY & LIMITS', width, p));
     const cl = snap.capacity.claude;
-    const fmtWin = (
-      prefix: string,
-      w: NonNullable<ProjectSnapshot['capacity']>['claude']['session5h'],
-    ): string => {
-      if (w.usedPct !== undefined) {
-        const pctStr = `${w.usedPct}%`;
-        const coloredPct =
-          w.usedPct >= 90 ? p.red(pctStr) : w.usedPct >= 75 ? p.amber(pctStr) : p.bold(pctStr);
-        const resetPart = w.resetLabel ? p.dim(` (${sanitizeTerminalText(w.resetLabel)})`) : '';
-        const leftPart = w.remainingPct !== undefined ? p.dim(` ${w.remainingPct}% left`) : '';
-        return ` ${prefix}: ${coloredPct}${leftPart}${resetPart}`;
-      }
-      return ` ${prefix}: ${p.dim(sanitizeTerminalText(w.label))}`;
-    };
-    lines.push(p.magenta(' Claude'));
-    lines.push(fmtWin(' 5h', cl.session5h));
-    lines.push(fmtWin(' 7d', cl.weekly7d));
     const ag = snap.capacity.agy;
-    lines.push(p.cyan(' Antigravity'));
-    lines.push(fmtWin(' 5h', ag.session5h));
-    lines.push(fmtWin(' 7d', ag.weekly7d));
-    lines.push('');
+    if (compactCapacity) {
+      lines.push(sectionHeader('CAPACITY', width, p));
+      const cl5 = cl.session5h.usedPct !== undefined ? `${cl.session5h.usedPct}%` : sanitizeTerminalText(cl.session5h.label);
+      const cl7 = cl.weekly7d.usedPct !== undefined ? `${cl.weekly7d.usedPct}%` : sanitizeTerminalText(cl.weekly7d.label);
+      const ag5 = ag.session5h.usedPct !== undefined ? `${ag.session5h.usedPct}%` : sanitizeTerminalText(ag.session5h.label);
+      const ag7 = ag.weekly7d.usedPct !== undefined ? `${ag.weekly7d.usedPct}%` : sanitizeTerminalText(ag.weekly7d.label);
+      lines.push(` ${p.magenta('CLD')} 5h ${cl5} · 7d ${cl7} | ${p.cyan('AGY')} 5h ${ag5} · 7d ${ag7}`);
+      lines.push('');
+    } else {
+      lines.push(sectionHeader('CAPACITY & LIMITS', width, p));
+      const fmtWin = (
+        prefix: string,
+        w: NonNullable<ProjectSnapshot['capacity']>['claude']['session5h'],
+      ): string => {
+        if (w.usedPct !== undefined) {
+          const pctStr = `${w.usedPct}%`;
+          const coloredPct =
+            w.usedPct >= 90 ? p.red(pctStr) : w.usedPct >= 75 ? p.amber(pctStr) : p.bold(pctStr);
+          const resetPart = w.resetLabel ? p.dim(` (${sanitizeTerminalText(w.resetLabel)})`) : '';
+          const leftPart = w.remainingPct !== undefined ? p.dim(` ${w.remainingPct}% left`) : '';
+          return ` ${prefix}: ${coloredPct}${leftPart}${resetPart}`;
+        }
+        return ` ${prefix}: ${p.dim(sanitizeTerminalText(w.label))}`;
+      };
+      lines.push(p.magenta(' Claude'));
+      lines.push(fmtWin(' 5h', cl.session5h));
+      lines.push(fmtWin(' 7d', cl.weekly7d));
+      lines.push(p.cyan(' Antigravity'));
+      lines.push(fmtWin(' 5h', ag.session5h));
+      lines.push(fmtWin(' 7d', ag.weekly7d));
+      lines.push('');
+    }
   }
 
   // Burn & Rework
@@ -730,11 +741,12 @@ export function renderCockpit(rawSnapshot: ProjectSnapshot, opts: TuiRenderOptio
 
   // Body
   const showWorkflow = Boolean(opts.showWorkflow);
+  const compactCapacity = width < 110 || height < 36;
   let bodyLines: string[];
   if (width >= 110) {
     const leftWidth = Math.min(40, Math.max(32, Math.floor(width * 0.32)));
     const rightWidth = width - leftWidth - 3; // " │ "
-    const leftLines = renderPulseLines(snapshot, leftWidth, p, showWorkflow);
+    const leftLines = renderPulseLines(snapshot, leftWidth, p, showWorkflow, compactCapacity);
     const rightLines = renderMainLines(snapshot, rightWidth, p, hyperlinks, opts.selectedIndex);
     const totalRows = Math.max(leftLines.length, rightLines.length);
     const sep = p.dim(' │ ');
@@ -745,7 +757,7 @@ export function renderCockpit(rawSnapshot: ProjectSnapshot, opts: TuiRenderOptio
       bodyLines.push(truncateAnsi(`${l}${sep}${r}`, width));
     }
   } else {
-    const pulse = renderPulseLines(snapshot, width, p, showWorkflow);
+    const pulse = renderPulseLines(snapshot, width, p, showWorkflow, compactCapacity);
     const main = renderMainLines(snapshot, width, p, hyperlinks, opts.selectedIndex);
     bodyLines = [...pulse, '', ...main];
   }

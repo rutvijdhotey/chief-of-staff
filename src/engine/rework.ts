@@ -374,9 +374,10 @@ export interface SessionContextSummary {
 }
 
 function formatContextCompact(n: number): string {
-  if (n >= 1_000_000) {
+  if (n >= 999_500) {
     const m = n / 1_000_000;
-    return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1)}M`;
+    const rounded = Math.round(m * 10) / 10;
+    return Number.isInteger(rounded) ? `${rounded}M` : `${rounded.toFixed(1)}M`;
   }
   if (n >= 1_000) {
     return `${Math.round(n / 1_000)}k`;

@@ -587,5 +587,10 @@ describe('tui-render', () => {
     expect(out).toContain('7d: 68%');
     expect(out).toContain('ctx 71%');
     expect(out).toContain('640k (~$0.95)');
+
+    // Compact mode on 100x24 keeps ACTIVE AGENTS visible
+    const compact = renderCockpit(snap, { width: 100, height: 24, noColor: true });
+    expect(compact).toContain('CAPACITY');
+    expect(compact).toContain('ACTIVE AGENTS');
   });
 });

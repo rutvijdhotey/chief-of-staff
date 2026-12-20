@@ -233,15 +233,20 @@ export function resolveContextWindow(
     return explicitWindow;
   }
   const norm = typeof model === 'string' ? model.trim().toLowerCase() : '';
+  const isExplicit1mModel = Boolean(norm && /(\[1m\]|-1m\b)/i.test(norm));
   if (norm && overrides) {
     const overridePrefixes = Object.keys(overrides).sort((a, b) => b.length - a.length);
     for (const prefix of overridePrefixes) {
       if (norm.startsWith(prefix) && isValidContextWindow(overrides[prefix]?.contextWindow)) {
+        // Do not let a non-1m base-model override clobber an explicit 1M-context model suffix
+        if (isExplicit1mModel && !/(\[1m\]|-1m\b)/i.test(prefix)) {
+          continue;
+        }
         return overrides[prefix].contextWindow!;
       }
     }
   }
-  if (norm && /(\[1m\]|-1m\b)/i.test(norm)) {
+  if (isExplicit1mModel) {
     return 1_000_000;
   }
   if (norm) {

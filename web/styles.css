@@ -160,19 +160,23 @@ a:hover { text-decoration: underline; }
 .vc-top {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 0 14px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+  min-width: 0;
+  overflow-x: auto;
 }
 .vc-brand {
   font-family: var(--mono);
   font-weight: 700;
   color: var(--accent);
   font-size: 13px;
+  flex-shrink: 0;
 }
 .vc-search {
   flex: 1;
+  min-width: 120px;
   max-width: 440px;
   background: #0a0c10;
   border: 1px solid var(--border-strong);
@@ -187,7 +191,8 @@ a:hover { text-decoration: underline; }
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-shrink: 0;
+  gap: 8px;
   font-size: 12px;
 }
 .vc-body {
@@ -220,8 +225,9 @@ a:hover { text-decoration: underline; }
 }
 .vc-split > div {
   min-width: 0;
+  overflow-x: auto;
 }
-@media (max-width: 1080px) {
+@media (max-width: 1320px) {
   .vc-split {
     grid-template-columns: minmax(0, 1fr);
   }

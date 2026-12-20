@@ -717,5 +717,24 @@ describe('Variant C web UI renderer', () => {
     expect(html).toContain('22% left');
     expect(html).toContain('640k (~$0.95)');
     expect(html).toContain('4.2M (~$6.10)');
+
+    // Stale window renders neutral resetting pill without red/amber high %
+    snap.capacity!.claude.session5h = {
+      tokens: 180_000,
+      usd: 0.9,
+      usdEstimated: false,
+      label: 'resetting',
+      resetLabel: 'resetting',
+      stale: true,
+    };
+    const staleHtml = renderCockpitHtml(snap, {
+      projects: ['/tmp/chief-of-staff'],
+      selectedItemId: null,
+      cmdFilter: '',
+      mergeConfirmId: null,
+      harnessFilter: 'all',
+    });
+    expect(staleHtml).toContain('5h resetting');
+    expect(staleHtml).not.toContain('5h 42%');
   });
 });

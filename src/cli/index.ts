@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -14,7 +14,12 @@ import {
 } from '../engine/registry.js';
 import { startCosServer } from '../server/http.js';
 import { runCosMcpServer } from '../mcp/server.js';
-import { installClaudeConfig, installClaudeSlashCommand, installMcpConfig } from './init.js';
+import {
+  defaultStatusLineChainPath,
+  installClaudeConfig,
+  installClaudeSlashCommand,
+  installMcpConfig,
+} from './init.js';
 import { assertLoopbackDaemonUrl, runTerminalCockpit } from './tui.js';
 import type { HarnessFilter } from './tui-render.js';
 
@@ -329,51 +334,90 @@ async function relayHook(eventName: string, endpointArg?: string): Promise<void>
   }
 }
 
-async function runStatusLine(chainB64?: string): Promise<void> {
+async function loadSafeStatusLineChain(chainPath: string): Promise<string | null> {
+  try {
+    const info = await lstat(chainPath);
+    if (!info.isFile() || info.size > 4096) return null;
+    const raw = await readFile(chainPath, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const cmd = (parsed as Record<string, unknown>).command;
+    return typeof cmd === 'string' && cmd.trim() ? cmd.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function runStatusLine(useChain: boolean): Promise<void> {
   const MAX_BYTES = 64 * 1024;
-  let stdinBuf: Buffer<ArrayBufferLike> = Buffer.alloc(0);
-  if (!process.stdin.isTTY) {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of process.stdin) {
-      const buf = Buffer.from(chunk);
-      total += buf.length;
-      if (total <= MAX_BYTES) {
-        chunks.push(buf);
+  const shouldChain = useChain && process.env.COS_STATUSLINE_CHAINED !== '1';
+  const chainCmd = shouldChain ? await loadSafeStatusLineChain(defaultStatusLineChainPath()) : null;
+
+  let child: ReturnType<typeof spawn> | null = null;
+  let childDone: Promise<void> | null = null;
+  if (chainCmd) {
+    try {
+      child = spawn('/bin/sh', ['-c', chainCmd], {
+        stdio: ['pipe', 'inherit', 'inherit'],
+        env: { ...process.env, COS_STATUSLINE_CHAINED: '1' },
+      });
+      childDone = new Promise<void>((resolveDone) => {
+        child!.on('error', () => resolveDone());
+        child!.on('close', () => resolveDone());
+      });
+      if (child.stdin) {
+        child.stdin.on('error', () => {});
       }
-    }
-    if (total <= MAX_BYTES) {
-      stdinBuf = Buffer.concat(chunks);
+    } catch {
+      child = null;
+      childDone = null;
     }
   }
 
-  if (stdinBuf.length > 0) {
+  let captureBuf: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  let exceeded = false;
+  if (!process.stdin.isTTY) {
+    const chunks: Buffer[] = [];
+    let total = 0;
     try {
-      await captureClaudeStatusLinePayload(stdinBuf.toString('utf8'));
+      for await (const chunk of process.stdin) {
+        const buf = Buffer.from(chunk);
+        if (child?.stdin && !child.stdin.destroyed) {
+          child.stdin.write(buf);
+        }
+        total += buf.length;
+        if (total <= MAX_BYTES) {
+          chunks.push(buf);
+        } else {
+          exceeded = true;
+          if (!child) {
+            process.stdin.pause();
+            break;
+          }
+        }
+      }
+      if (!exceeded && total > 0) {
+        captureBuf = Buffer.concat(chunks);
+      }
+    } catch {
+      // Fail open on stdin stream errors
+    }
+  }
+
+  if (child?.stdin && !child.stdin.destroyed) {
+    child.stdin.end();
+  }
+
+  if (captureBuf.length > 0) {
+    try {
+      await captureClaudeStatusLinePayload(captureBuf.toString('utf8'));
     } catch {
       // Fail open so Claude Code's status bar never breaks
     }
   }
 
-  if (chainB64 && /^[A-Za-z0-9+/=]+$/.test(chainB64)) {
-    try {
-      const decoded = Buffer.from(chainB64, 'base64').toString('utf8').trim();
-      if (decoded) {
-        await new Promise<void>((resolveDone) => {
-          const child = spawn('/bin/sh', ['-c', decoded], {
-            stdio: ['pipe', 'inherit', 'inherit'],
-          });
-          child.on('error', () => resolveDone());
-          child.on('close', () => resolveDone());
-          if (child.stdin) {
-            child.stdin.on('error', () => {});
-            child.stdin.end(stdinBuf);
-          }
-        });
-      }
-    } catch {
-      // Fail open
-    }
+  if (childDone) {
+    await childDone;
   }
 }
 
@@ -435,9 +479,8 @@ async function main(): Promise<void> {
       break;
     }
     case 'statusline': {
-      const cIdx = args.indexOf('--chain-b64');
-      const chainB64 = cIdx >= 0 ? args[cIdx + 1] : undefined;
-      await runStatusLine(chainB64);
+      const useChain = args.includes('--chain');
+      await runStatusLine(useChain);
       break;
     }
     default:

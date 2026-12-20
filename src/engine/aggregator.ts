@@ -51,6 +51,7 @@ export interface CosAggregatorOptions {
   cacheDir?: string;
   staleHours?: number;
   antigravityBrainDir?: string;
+  claudeProjectsRoot?: string;
 }
 
 export class CosAggregator {
@@ -59,6 +60,7 @@ export class CosAggregator {
   private readonly cacheDir: string;
   private readonly staleHours: number;
   private readonly antigravityBrainDir: string;
+  private readonly claudeProjectsRoot?: string;
   private readonly dedupEngines = new Map<string, DedupEngine>();
   private hookEvents: HookEvent[] = [];
   private registryQueue: Promise<unknown> = Promise.resolve();
@@ -66,6 +68,7 @@ export class CosAggregator {
     fetchedAtMs: number;
     data: { claude: RollingHarnessUsage; agy: RollingHarnessUsage };
   };
+  private rollingInFlight?: Promise<{ claude: RollingHarnessUsage; agy: RollingHarnessUsage }>;
 
   constructor(opts: CosAggregatorOptions) {
     this.projects = Array.from(new Set(opts.projects.map(normalizeInitialProjectPath)));
@@ -74,6 +77,7 @@ export class CosAggregator {
     this.staleHours = opts.staleHours ?? 16;
     this.antigravityBrainDir =
       opts.antigravityBrainDir ?? join(homedir(), '.gemini', 'antigravity', 'brain');
+    this.claudeProjectsRoot = opts.claudeProjectsRoot;
   }
 
   private enqueueRegistryOp<T>(fn: () => Promise<T>): Promise<T> {
@@ -220,19 +224,27 @@ export class CosAggregator {
 
     const pricingOverrides = await loadPricingOverrides();
     const nowMs = Date.now();
-    const [capturedLimits, manualLimits, rolling] = await Promise.all([
-      loadCapturedRateLimits(),
-      loadManualLimits(),
-      this.rollingCache && nowMs - this.rollingCache.fetchedAtMs < 30_000
+    const cacheAge = this.rollingCache ? nowMs - this.rollingCache.fetchedAtMs : -1;
+    const rollingPromise =
+      this.rollingCache && cacheAge >= 0 && cacheAge < 30_000
         ? Promise.resolve(this.rollingCache.data)
-        : collectAccountRollingUsage({
+        : (this.rollingInFlight ??= collectAccountRollingUsage({
             nowMs,
+            claudeProjectsRoot: this.claudeProjectsRoot,
             antigravityBrainDir: this.antigravityBrainDir,
             pricingOverrides,
-          }).then((data) => {
-            this.rollingCache = { fetchedAtMs: nowMs, data };
-            return data;
-          }),
+          })
+            .then((data) => {
+              this.rollingCache = { fetchedAtMs: Date.now(), data };
+              return data;
+            })
+            .finally(() => {
+              this.rollingInFlight = undefined;
+            }));
+    const [capturedLimits, manualLimits, rolling] = await Promise.all([
+      loadCapturedRateLimits(join(this.cacheDir, 'rate-limits.json')),
+      loadManualLimits(join(this.cacheDir, 'limits.json')),
+      rollingPromise,
     ]);
     const capacity = computeCapacityTelemetry({
       nowMs,
