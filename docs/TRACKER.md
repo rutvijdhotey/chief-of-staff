@@ -35,7 +35,7 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, 
 
 ## 6. Next actions
 
-- [ ] Collect any new dogfooding feedback from daily use in Notebound/Claude Code, then pick the next slice from `docs/FUTURE-IDEAS.md` (`F1`–`F5`), ticket via `to-tickets`, and build on a feature branch (handoff: `docs/handoffs/2026-12-13-dogfood-polish-and-next-slice.md`).
+- [ ] Debug and polish D17 Claude `statusLine` capture (`~/.cos-dash/rate-limits.json`) and 1M-context `ctx 100%` clamping observed in live dogfooding on `fix/context-limits-dogfood` (handoff: `docs/handoffs/2026-12-19-context-limits-dogfood-fixes.md`).
 
 ## Changelog
 
