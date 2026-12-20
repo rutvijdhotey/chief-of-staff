@@ -228,6 +228,7 @@ export function resolveContextWindow(
   tool: ToolKind,
   overrides?: PricingOverrides,
   explicitWindow?: number,
+  observedContextTokens?: number,
 ): number {
   if (isValidContextWindow(explicitWindow)) {
     return explicitWindow;
@@ -249,20 +250,32 @@ export function resolveContextWindow(
   if (isExplicit1mModel) {
     return 1_000_000;
   }
+  let resolved: number | undefined;
   if (norm) {
     for (const [prefix, rate] of SORTED_BUILTIN_RATES) {
       if (norm.startsWith(prefix) && isValidContextWindow(rate.contextWindow)) {
-        return rate.contextWindow!;
+        resolved = rate.contextWindow!;
+        break;
       }
     }
-    if (norm.startsWith('gemini-')) {
-      return 1_000_000;
-    }
-    if (norm.startsWith('claude-')) {
-      return 200_000;
+    if (resolved === undefined) {
+      if (norm.startsWith('gemini-')) {
+        resolved = 1_000_000;
+      } else if (norm.startsWith('claude-')) {
+        resolved = 200_000;
+      }
     }
   }
-  return tool === 'claude' ? 200_000 : 1_000_000;
+  const baseWindow = resolved ?? (tool === 'claude' ? 200_000 : 1_000_000);
+  if (
+    baseWindow === 200_000 &&
+    typeof observedContextTokens === 'number' &&
+    Number.isFinite(observedContextTokens) &&
+    observedContextTokens > 200_000
+  ) {
+    return 1_000_000;
+  }
+  return baseWindow;
 }
 
 export function formatCostUsd(usd: number, estimated = false): string {

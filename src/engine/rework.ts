@@ -392,12 +392,15 @@ export function computeSessionContext(
 ): SessionContextSummary {
   const turns = Array.isArray(session.turns) ? session.turns : [];
   let latestTurn: TurnUsage | undefined;
-  for (let i = turns.length - 1; i >= 0; i--) {
+  let maxContextTokens = 0;
+  for (let i = 0; i < turns.length; i++) {
     const t = turns[i];
     const occ = t.inputTokens + t.cacheReadTokens + t.cacheWriteTokens;
     if (occ > 0) {
       latestTurn = t;
-      break;
+      if (occ > maxContextTokens) {
+        maxContextTokens = occ;
+      }
     }
   }
   if (!latestTurn) {
@@ -410,6 +413,7 @@ export function computeSessionContext(
     session.tool,
     overrides,
     explicitWindow,
+    maxContextTokens,
   );
   const contextPct = Math.max(0, Math.min(100, Math.round((contextTokens / contextWindow) * 100)));
   const contextLabel = `${formatContextCompact(contextTokens)}/${formatContextCompact(contextWindow)}`;

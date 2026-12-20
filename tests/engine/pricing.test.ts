@@ -142,4 +142,25 @@ describe('pricing engine (D16)', () => {
     // [1m] suffix must not be clobbered by a non-1m base-model override
     expect(resolveContextWindow('claude-sonnet-4-6[1m]', 'claude', overrides)).toBe(1_000_000);
   });
+
+  it('infers 1M context window when observed Claude context tokens exceed 200k without explicit window', async () => {
+    // Models without [1m] suffix whose occupancy exceeds 200k are 1M-context sessions
+    expect(resolveContextWindow('claude-sonnet-5-5', 'claude', undefined, undefined, 295_679)).toBe(
+      1_000_000,
+    );
+    expect(resolveContextWindow('claude-opus-5-5', 'claude', undefined, undefined, 209_404)).toBe(
+      1_000_000,
+    );
+    // Exactly 200k or below stays at 200k default
+    expect(resolveContextWindow('claude-sonnet-5-5', 'claude', undefined, undefined, 200_000)).toBe(
+      200_000,
+    );
+    expect(resolveContextWindow('claude-sonnet-5-5', 'claude', undefined, undefined, 180_000)).toBe(
+      200_000,
+    );
+    // Explicit statusLine window still takes precedence
+    expect(resolveContextWindow('claude-sonnet-5-5', 'claude', undefined, 200_000, 210_000)).toBe(
+      200_000,
+    );
+  });
 });

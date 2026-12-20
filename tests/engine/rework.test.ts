@@ -387,4 +387,66 @@ describe('rework & collision engine', () => {
     expect(emptyCtx.contextPct).toBeUndefined();
     expect(emptyCtx.contextLabel).toBeUndefined();
   });
+
+  it('infers 1M window for Claude sessions whose context tokens exceed 200k without statusLine or [1m] suffix', () => {
+    const ctx = computeSessionContext({
+      id: 's-1m-inferred',
+      name: 'claude-5-5',
+      tool: 'claude',
+      active: true,
+      editedFiles: [],
+      totalTokens: 296_280,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-19T17:06:00Z',
+      turns: [
+        {
+          model: 'claude-sonnet-5-5',
+          inputTokens: 2,
+          outputTokens: 601,
+          cacheReadTokens: 295_402,
+          cacheWriteTokens: 275,
+        },
+      ],
+    });
+    expect(ctx.contextTokens).toBe(295_679);
+    expect(ctx.contextWindow).toBe(1_000_000);
+    expect(ctx.contextPct).toBe(30);
+    expect(ctx.contextLabel).toBe('296k/1M');
+
+    // Post-compaction turn stays on 1M window when an earlier turn in the same session exceeded 200k
+    const compacted = computeSessionContext({
+      id: 's-1m-compacted',
+      name: 'claude-5-5-compacted',
+      tool: 'claude',
+      active: true,
+      editedFiles: [],
+      totalTokens: 350_000,
+      failedToolRuns: 0,
+      log: [],
+      parseWarnings: 0,
+      updatedAt: '2026-12-19T17:06:00Z',
+      turns: [
+        {
+          model: 'claude-opus-5-5',
+          inputTokens: 100,
+          outputTokens: 400,
+          cacheReadTokens: 250_000,
+          cacheWriteTokens: 0,
+        },
+        {
+          model: 'claude-opus-5-5',
+          inputTokens: 100,
+          outputTokens: 300,
+          cacheReadTokens: 79_900,
+          cacheWriteTokens: 0,
+        },
+      ],
+    });
+    expect(compacted.contextTokens).toBe(80_000);
+    expect(compacted.contextWindow).toBe(1_000_000);
+    expect(compacted.contextPct).toBe(8);
+    expect(compacted.contextLabel).toBe('80k/1M');
+  });
 });
