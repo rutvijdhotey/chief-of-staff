@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { CosAggregator } from '../engine/aggregator.js';
+import { captureClaudeStatusLinePayload } from '../collectors/limits.js';
 import {
   loadRegisteredProjects,
   resolveCanonicalDir,
@@ -323,6 +324,54 @@ async function relayHook(eventName: string, endpointArg?: string): Promise<void>
   }
 }
 
+async function runStatusLine(chainB64?: string): Promise<void> {
+  const MAX_BYTES = 64 * 1024;
+  let stdinBuf: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  if (!process.stdin.isTTY) {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of process.stdin) {
+      const buf = Buffer.from(chunk);
+      total += buf.length;
+      if (total <= MAX_BYTES) {
+        chunks.push(buf);
+      }
+    }
+    if (total <= MAX_BYTES) {
+      stdinBuf = Buffer.concat(chunks);
+    }
+  }
+
+  if (stdinBuf.length > 0) {
+    try {
+      await captureClaudeStatusLinePayload(stdinBuf.toString('utf8'));
+    } catch {
+      // Fail open so Claude Code's status bar never breaks
+    }
+  }
+
+  if (chainB64 && /^[A-Za-z0-9+/=]+$/.test(chainB64)) {
+    try {
+      const decoded = Buffer.from(chainB64, 'base64').toString('utf8').trim();
+      if (decoded) {
+        await new Promise<void>((resolveDone) => {
+          const child = spawn('/bin/sh', ['-c', decoded], {
+            stdio: ['pipe', 'inherit', 'inherit'],
+          });
+          child.on('error', () => resolveDone());
+          child.on('close', () => resolveDone());
+          if (child.stdin) {
+            child.stdin.on('error', () => {});
+            child.stdin.end(stdinBuf);
+          }
+        });
+      }
+    } catch {
+      // Fail open
+    }
+  }
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const cmd = args[0] ?? 'brief';
@@ -378,6 +427,12 @@ async function main(): Promise<void> {
       const epIdx = args.indexOf('--endpoint');
       const endpoint = epIdx >= 0 ? args[epIdx + 1] : undefined;
       await relayHook(eventName, endpoint);
+      break;
+    }
+    case 'statusline': {
+      const cIdx = args.indexOf('--chain-b64');
+      const chainB64 = cIdx >= 0 ? args[cIdx + 1] : undefined;
+      await runStatusLine(chainB64);
       break;
     }
     default:

@@ -84,4 +84,28 @@ describe('cos init installer', () => {
 
     await expect(installClaudeSlashCommand(cmdPath, 'cos;rm -rf /')).rejects.toThrow();
   });
+
+  it('configures statusLine idempotently and wraps an existing user statusLine command without double-wrapping', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-statusline-init-'));
+    const settingsPath = join(dir, 'settings.json');
+    await writeFile(
+      settingsPath,
+      JSON.stringify({
+        statusLine: { type: 'command', command: 'jq -r .model.display_name' },
+      }),
+      'utf8',
+    );
+
+    await installClaudeConfig(settingsPath, 'http://127.0.0.1:4848/api/hooks/event', '/usr/local/bin/cos');
+    const first = JSON.parse(await readFile(settingsPath, 'utf8'));
+    expect(first.statusLine.type).toBe('command');
+    expect(first.statusLine.command).toContain('/usr/local/bin/cos statusline');
+    expect(first.statusLine.command).toContain('--chain-b64');
+    expect(first.statusLine.command).toContain('# cos-statusline');
+
+    // Second run must be idempotent and preserve the exact same chain
+    await installClaudeConfig(settingsPath, 'http://127.0.0.1:4848/api/hooks/event', '/usr/local/bin/cos');
+    const second = JSON.parse(await readFile(settingsPath, 'utf8'));
+    expect(second.statusLine.command).toBe(first.statusLine.command);
+  });
 });

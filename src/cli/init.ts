@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/pro
 import { dirname } from 'node:path';
 
 const COS_HOOK_MARKER = '# cos-hook';
+const COS_STATUSLINE_MARKER = '# cos-statusline';
 const CLAUDE_HOOK_EVENTS = ['PermissionRequest', 'Notification', 'Stop'] as const;
 const SAFE_BIN_RE = /^[A-Za-z0-9/._-]+$/;
 const SAFE_URL_RE = /^[A-Za-z0-9:/._-]+$/;
@@ -103,6 +104,35 @@ export async function installClaudeConfig(
   }
 
   settings.hooks = existingHooks;
+
+  // Idempotently wire passive Claude statusLine capture while preserving any existing user statusLine command
+  const existingSl =
+    settings.statusLine &&
+    typeof settings.statusLine === 'object' &&
+    !Array.isArray(settings.statusLine)
+      ? (settings.statusLine as Record<string, unknown>)
+      : null;
+  const existingSlCmd =
+    existingSl && typeof existingSl.command === 'string' ? existingSl.command.trim() : '';
+
+  let chainB64: string | undefined;
+  if (existingSlCmd) {
+    if (existingSlCmd.includes(COS_STATUSLINE_MARKER)) {
+      const m = existingSlCmd.match(/--chain-b64\s+([A-Za-z0-9+/=]+)/);
+      if (m) chainB64 = m[1];
+    } else {
+      chainB64 = Buffer.from(existingSlCmd, 'utf8').toString('base64');
+    }
+  }
+
+  const slCmd = chainB64
+    ? `${cosBin} statusline --chain-b64 ${chainB64} ${COS_STATUSLINE_MARKER}`
+    : `${cosBin} statusline ${COS_STATUSLINE_MARKER}`;
+  settings.statusLine = {
+    type: 'command',
+    command: slCmd,
+  };
+
   await atomicWriteJson(settingsPath, settings);
 }
 

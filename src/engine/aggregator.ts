@@ -14,6 +14,13 @@ import {
   mergePullRequest,
 } from '../collectors/git-gh.js';
 import { detectProjectProgress } from '../collectors/tracker.js';
+import {
+  collectAccountRollingUsage,
+  computeCapacityTelemetry,
+  loadCapturedRateLimits,
+  loadManualLimits,
+  type RollingHarnessUsage,
+} from '../collectors/limits.js';
 import { loadPricingOverrides } from './pricing.js';
 import {
   buildAgentTasks,
@@ -55,6 +62,10 @@ export class CosAggregator {
   private readonly dedupEngines = new Map<string, DedupEngine>();
   private hookEvents: HookEvent[] = [];
   private registryQueue: Promise<unknown> = Promise.resolve();
+  private rollingCache?: {
+    fetchedAtMs: number;
+    data: { claude: RollingHarnessUsage; agy: RollingHarnessUsage };
+  };
 
   constructor(opts: CosAggregatorOptions) {
     this.projects = Array.from(new Set(opts.projects.map(normalizeInitialProjectPath)));
@@ -208,8 +219,35 @@ export class CosAggregator {
     });
 
     const pricingOverrides = await loadPricingOverrides();
-    const telemetry = computeEfficiency(sessions, prData.merged.length, new Date(), pricingOverrides);
-    const agents = buildAgentTasks(sessions, collidingFiles, collidingSessionIds, pricingOverrides);
+    const nowMs = Date.now();
+    const [capturedLimits, manualLimits, rolling] = await Promise.all([
+      loadCapturedRateLimits(),
+      loadManualLimits(),
+      this.rollingCache && nowMs - this.rollingCache.fetchedAtMs < 30_000
+        ? Promise.resolve(this.rollingCache.data)
+        : collectAccountRollingUsage({
+            nowMs,
+            antigravityBrainDir: this.antigravityBrainDir,
+            pricingOverrides,
+          }).then((data) => {
+            this.rollingCache = { fetchedAtMs: nowMs, data };
+            return data;
+          }),
+    ]);
+    const capacity = computeCapacityTelemetry({
+      nowMs,
+      captured: capturedLimits,
+      manualLimits,
+      rolling,
+    });
+    const telemetry = computeEfficiency(sessions, prData.merged.length, new Date(nowMs), pricingOverrides);
+    const agents = buildAgentTasks(
+      sessions,
+      collidingFiles,
+      collidingSessionIds,
+      pricingOverrides,
+      capturedLimits?.sessionContextWindows,
+    );
 
     const scopedHooks = this.hookEvents.filter(
       (ev) => !ev.repoPath || resolve(ev.repoPath) === target,
@@ -243,6 +281,7 @@ export class CosAggregator {
       moves,
       progress,
       telemetry,
+      capacity,
     };
   }
 
