@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import chokidar from 'chokidar';
@@ -7,8 +7,10 @@ import type { HookEvent, ProjectSnapshot, ToolKind } from '../types.js';
 import { collectClaudeSessions, encodeClaudeProjectPath } from '../collectors/claude.js';
 import { collectAntigravitySessions } from '../collectors/antigravity.js';
 import {
+  collectDefaultBranch,
   collectGhMilestones,
   collectGitState,
+  collectGitWorktrees,
   collectPrs24h,
   fetchPrCiStatus,
   mergePullRequest,
@@ -28,6 +30,7 @@ import {
   detectCollisions,
   detectStaleWork,
 } from './rework.js';
+import { buildWorkstreamLanes } from './lanes.js';
 import { computeNextMoves, DedupEngine } from './dedup.js';
 import {
   MAX_REGISTERED_PROJECTS,
@@ -62,6 +65,7 @@ export class CosAggregator {
   private readonly antigravityBrainDir: string;
   private readonly claudeProjectsRoot?: string;
   private readonly dedupEngines = new Map<string, DedupEngine>();
+  private readonly lastWorktreesByRepo = new Map<string, string[]>();
   private hookEvents: HookEvent[] = [];
   private registryQueue: Promise<unknown> = Promise.resolve();
   private rollingCache?: {
@@ -185,13 +189,23 @@ export class CosAggregator {
   async getSnapshot(repoPath?: string): Promise<ProjectSnapshot> {
     const target = normalizeInitialProjectPath(repoPath ?? this.projects[0] ?? process.cwd());
 
-    const [claudeSessions, agySessions, gitState, prData, ghMilestones] = await Promise.all([
-      collectClaudeSessions(target),
-      collectAntigravitySessions(target),
-      collectGitState(target),
-      collectPrs24h(target),
-      collectGhMilestones(target),
-    ]);
+    const worktrees = await collectGitWorktrees(target);
+    this.lastWorktreesByRepo.set(
+      target,
+      worktrees.filter((w) => !w.isMain).map((w) => w.path),
+    );
+    const [claudeSessions, agySessions, gitState, defaultBranch, prData, ghMilestones] =
+      await Promise.all([
+        collectClaudeSessions(target, {
+          claudeProjectsRoot: this.claudeProjectsRoot,
+          worktrees,
+        }),
+        collectAntigravitySessions(target),
+        collectGitState(target),
+        collectDefaultBranch(target),
+        collectPrs24h(target),
+        collectGhMilestones(target),
+      ]);
 
     const sessions = [...claudeSessions, ...agySessions].sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
@@ -253,13 +267,23 @@ export class CosAggregator {
       rolling,
     });
     const telemetry = computeEfficiency(sessions, prData.merged.length, new Date(nowMs), pricingOverrides);
-    const agents = buildAgentTasks(
+    const allAgents = buildAgentTasks(
       sessions,
       collidingFiles,
       collidingSessionIds,
       pricingOverrides,
       capturedLimits?.sessionContextWindows,
+      sessions.length,
     );
+    const agents = allAgents.slice(0, 12);
+
+    const initialLanes = buildWorkstreamLanes({
+      sessions,
+      agents: allAgents,
+      worktrees,
+      defaultBranch,
+      nowMs,
+    });
 
     const scopedHooks = this.hookEvents.filter(
       (ev) => !ev.repoPath || resolve(ev.repoPath) === target,
@@ -270,7 +294,22 @@ export class CosAggregator {
       sessions,
       mergedPrs: prData.merged,
       hookEvents: scopedHooks,
+      nowMs,
+      supersededSessionIds: initialLanes.supersededSessionIds,
     });
+
+    const waitingSessionIds = new Set(needsMe.map((nm) => nm.sessionId));
+    const { lanes, standaloneAgents } =
+      waitingSessionIds.size > 0
+        ? buildWorkstreamLanes({
+            sessions,
+            agents: allAgents,
+            worktrees,
+            defaultBranch,
+            waitingSessionIds,
+            nowMs,
+          })
+        : initialLanes;
 
     const moves = computeNextMoves({
       needsMe,
@@ -289,6 +328,8 @@ export class CosAggregator {
       prsOpen: prData.open,
       prsMerged: prData.merged,
       agents,
+      lanes,
+      standaloneAgents,
       alerts,
       moves,
       progress,
@@ -371,13 +412,32 @@ export class CosAggregator {
     const target = resolve(repoPath);
     const watchPaths: string[] = [];
 
-    const claudeDir = join(
-      homedir(),
-      '.claude',
-      'projects',
-      encodeClaudeProjectPath(target),
-    );
-    if (existsSync(claudeDir)) watchPaths.push(claudeDir);
+    const claudeRoot = this.claudeProjectsRoot ?? join(homedir(), '.claude', 'projects');
+    const encodedMain = encodeClaudeProjectPath(target);
+    const seenWatch = new Set<string>();
+    const addWatch = (p: string) => {
+      if (!seenWatch.has(p) && existsSync(p)) {
+        seenWatch.add(p);
+        watchPaths.push(p);
+      }
+    };
+    addWatch(join(claudeRoot, encodedMain));
+    for (const wtPath of this.lastWorktreesByRepo.get(target) ?? []) {
+      addWatch(join(claudeRoot, encodeClaudeProjectPath(wtPath)));
+    }
+
+    const wtPrefix = `${encodedMain}--claude-worktrees-`;
+    if (existsSync(claudeRoot)) {
+      try {
+        for (const entry of readdirSync(claudeRoot)) {
+          if (entry.startsWith(wtPrefix)) {
+            addWatch(join(claudeRoot, entry));
+          }
+        }
+      } catch {
+        // ignore unreadable projects root
+      }
+    }
 
     const docsDir = join(target, 'docs');
     if (existsSync(docsDir)) watchPaths.push(docsDir);

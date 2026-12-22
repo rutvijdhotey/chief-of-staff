@@ -21,7 +21,7 @@ None.
 
 ## 4. Decided
 
-Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, D17. See `docs/ARCHITECTURE.md` §1 for full details.
+Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, D17, D18. See `docs/ARCHITECTURE.md` §1 for full details.
 
 ## 5. Plans
 
@@ -55,3 +55,4 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, 
 | 2026-12-18 | D16: session-first model-aware bucketed cost telemetry (amends D8). |
 | 2026-12-19 | D17: per-chat context occupancy, passive Claude statusLine capture, and account-wide 5h/7d capacity limits (`feat/context-and-limits`). |
 | 2026-12-19 | PR #12 (`fix/context-limits-dogfood`): inferred 1M Claude context window when observed turn tokens exceed 200k (`src/engine/pricing.ts`, `src/engine/rework.ts`); verified `~/.claude/settings.json` `statusLine` wiring and confirmed active Claude Desktop sessions do not invoke CLI `statusLine` or write local numeric quota state (119/119 tests, live `cos watch` + `cos open` verified). |
+| 2026-12-22 | D18: Parallel workstream road lanes (Variant A), multi-worktree/handoff grouping, and NEEDS ME / Thrash cleanup (`feat/parallel-lanes`). |

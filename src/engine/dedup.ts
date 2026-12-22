@@ -342,6 +342,7 @@ export class DedupEngine {
     mergedPrs: MergedPrItem[];
     hookEvents: HookEvent[];
     nowMs?: number;
+    supersededSessionIds?: Set<string>;
   }): Promise<{ needsMe: NeedsMeItem[]; autoResolved: AutoResolvedItem[] }> {
     const cache = await this.loadCache();
     const needsMe: NeedsMeItem[] = [];
@@ -350,6 +351,8 @@ export class DedupEngine {
     const nowMs = input.nowMs ?? Date.now();
     const HOOK_TTL_MS = 15 * 60 * 1000;
     const SUPERSEDE_GRACE_MS = 5_000;
+    const QUESTION_FRESHNESS_MS = 2 * 60 * 60 * 1000;
+    const superseded = input.supersededSessionIds;
 
     const candidates: NeedsMeItem[] = [];
     const sessionById = new Map(input.sessions.map((s) => [s.id, s]));
@@ -373,6 +376,7 @@ export class DedupEngine {
     const sessionsWithPermReq = new Set<string>();
     for (const ev of input.hookEvents) {
       if (ev.event === 'Stop') continue;
+      if (superseded?.has(ev.sessionId)) continue;
       const evMs = Date.parse(ev.timestamp);
       if (!Number.isFinite(evMs) || nowMs - evMs > HOOK_TTL_MS) continue;
       const stopMs = latestStopBySession.get(ev.sessionId);
@@ -420,45 +424,29 @@ export class DedupEngine {
       });
     }
 
-    // 2. Session pending questions & thrash escalations
+    // 2. Session pending questions (only fresh, un-superseded sessions; Thrash Escalation removed per D18)
     for (const s of input.sessions) {
-      if (s.pendingQuestion) {
-        const kind = inferQuestionKind(s.pendingQuestion);
-        const id = stableCandidateId('nm', s.id, s.pendingQuestion);
-        candidates.push({
-          id,
-          kind,
-          tool: s.tool,
-          sessionId: s.id,
-          sessionName: s.name,
-          sessionSummary: s.summary,
-          ticket: s.ticket ?? 'GENERAL',
-          title: s.pendingQuestion,
-          age: formatRelativeAge(s.updatedAt),
-          updatedAt: s.updatedAt,
-          quickReplies: buildQuickReplies(kind),
-          logTail: s.log.slice(-12),
-          deepLink: s.deepLink,
-        });
-      } else if (s.failedToolRuns >= 3) {
-        const title = `Thrash loop: ${s.failedToolRuns} failed runs in ${s.editedFiles[0] ?? s.name}`;
-        const id = stableCandidateId('thrash', s.id, title);
-        candidates.push({
-          id,
-          kind: 'Thrash Escalation',
-          tool: s.tool,
-          sessionId: s.id,
-          sessionName: s.name,
-          sessionSummary: s.summary,
-          ticket: s.ticket ?? 'GENERAL',
-          title,
-          age: formatRelativeAge(s.updatedAt),
-          updatedAt: s.updatedAt,
-          quickReplies: buildQuickReplies('Thrash Escalation'),
-          logTail: s.log.slice(-12),
-          deepLink: s.deepLink,
-        });
-      }
+      if (!s.pendingQuestion) continue;
+      if (superseded?.has(s.id)) continue;
+      const sessMs = Date.parse(s.updatedAt);
+      if (!Number.isFinite(sessMs) || nowMs - sessMs > QUESTION_FRESHNESS_MS) continue;
+      const kind = inferQuestionKind(s.pendingQuestion);
+      const id = stableCandidateId('nm', s.id, s.pendingQuestion);
+      candidates.push({
+        id,
+        kind,
+        tool: s.tool,
+        sessionId: s.id,
+        sessionName: s.name,
+        sessionSummary: s.summary,
+        ticket: s.ticket ?? 'GENERAL',
+        title: s.pendingQuestion,
+        age: formatRelativeAge(s.updatedAt),
+        updatedAt: s.updatedAt,
+        quickReplies: buildQuickReplies(kind),
+        logTail: s.log.slice(-12),
+        deepLink: s.deepLink,
+      });
     }
 
     const dedupedCandidates = [...new Map(candidates.map((c) => [c.id, c])).values()];

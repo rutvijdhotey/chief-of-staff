@@ -114,7 +114,7 @@ describe('Variant C web UI renderer', () => {
     });
     expect(html).not.toContain('Next 3 Moves');
     expect(html).toContain('Progress');
-    expect(html).toContain('Thrash &amp; Burn');
+    expect(html).toContain('Burn &amp; Rework');
     expect(html).toContain('Shipped 24h (1)');
     expect(html).toContain('Auto-resolved (1)');
     expect(html).toContain('GitHub ↗');
@@ -736,5 +736,113 @@ describe('Variant C web UI renderer', () => {
     });
     expect(staleHtml).toContain('5h resetting');
     expect(staleHtml).not.toContain('5h 42%');
+  });
+
+  it('renders Variant A vertical road lanes, expandable handoff trails, standalone strip, and escapes XSS in lane fields (D18)', () => {
+    const snap: ProjectSnapshot = {
+      project: 'notebound',
+      repoPath: '/tmp/notebound',
+      branch: 'v2',
+      generatedAt: '2026-12-22T08:05:00Z',
+      ghAvailable: true,
+      needsMe: [],
+      autoResolved: [],
+      prsOpen: [],
+      prsMerged: [],
+      agents: [],
+      lanes: [
+        {
+          id: 'lane-blog',
+          name: 'blog-story',
+          branch: 'claude/blog-story<script>alert(1)</script>',
+          tool: 'claude',
+          status: 'live',
+          statusLabel: 'Coding',
+          tip: {
+            id: 'blog-10',
+            name: 'claude-blog10',
+            tool: 'claude',
+            ticket: 'T-10',
+            summary: 'Blog writing 10: docs, release, phone check',
+            file: 'docs/ARCHITECTURE.md',
+            collision: false,
+            active: true,
+            workType: 'Coding',
+            progressPct: 60,
+            updatedAt: '2026-12-22T08:04:00Z',
+            costUsd: 20.75,
+            costLabel: '$20.75',
+            contextTokens: 76_000,
+            contextWindow: 200_000,
+            contextPct: 38,
+          },
+          activity: 'Fixing consistency-check findings',
+          handoffCount: 2,
+          trail: [
+            { id: 'blog-09', title: 'Blog 09: approve and read', updatedAt: '2026-12-22T07:00:00Z', age: '1h ago', active: false, costLabel: '$8.20' },
+            { id: 'blog-10', title: 'Blog writing 10: docs, release, phone check', updatedAt: '2026-12-22T08:04:00Z', age: 'now', active: true, costLabel: '$12.55' },
+          ],
+          totalCostUsd: 20.75,
+          totalCostLabel: '$20.75',
+          updatedAt: '2026-12-22T08:04:00Z',
+          age: 'live',
+        },
+      ],
+      standaloneAgents: [
+        {
+          id: 'stand-1',
+          name: 'claude-brand',
+          tool: 'claude',
+          ticket: 'GENERAL',
+          summary: 'App branding folder',
+          file: '—',
+          collision: false,
+          active: false,
+          workType: 'Reviewing',
+          progressPct: 100,
+          updatedAt: '2026-12-21T23:00:00Z',
+          costUsd: 0.54,
+          costLabel: '$0.54',
+        },
+      ],
+      alerts: [],
+      moves: [],
+      progress: {
+        overallPct: 97,
+        ticketsDone: 58,
+        ticketsTotal: 60,
+        sourceOfTruth: 'docs/plans/*-tickets',
+        phases: [],
+      },
+      telemetry: {
+        spend24h: '$120.19',
+        tokens24h: '245.5M',
+        claudeSpend: '$120.19',
+        agySpend: '$0.00',
+        costPerPr: '—',
+        costDelta: 'clean',
+        efficiencyPct: 97,
+        reworkPct: 3,
+        thrashCallouts: [
+          { id: 'th-1', sessionId: 's1', sessionName: 'claude-old', file: 'a.ts', detail: 'noisy thrash', reworkTokens: 100 },
+        ],
+      },
+    };
+
+    const html = renderCockpitHtml(snap, {
+      projects: ['/tmp/notebound'],
+      selectedItemId: null,
+      cmdFilter: '',
+      mergeConfirmId: null,
+    });
+    expect(html).toContain('Parallel Lanes (1 workstream · 1 live)');
+    expect(html).toContain('road-grid');
+    expect(html).toContain('LANE 1');
+    expect(html).toContain('↳ 2 handoffs · live');
+    expect(html).toContain('Blog 09: approve and read');
+    expect(html).toContain('STANDALONE (1):');
+    expect(html).toContain('App branding folder');
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).not.toContain('noisy thrash');
   });
 });

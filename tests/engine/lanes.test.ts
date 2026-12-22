@@ -1,0 +1,186 @@
+import { describe, it, expect } from 'vitest';
+import { buildWorkstreamLanes } from '../../src/engine/lanes.js';
+import { buildAgentTasks } from '../../src/engine/rework.js';
+import type { RawSession } from '../../src/types.js';
+
+function makeSession(overrides: Partial<RawSession> & { id: string }): RawSession {
+  return {
+    name: `claude-${overrides.id}`,
+    tool: 'claude',
+    active: false,
+    editedFiles: [],
+    totalTokens: 1000,
+    failedToolRuns: 0,
+    log: [],
+    parseWarnings: 0,
+    updatedAt: '2026-12-22T08:00:00Z',
+    ...overrides,
+  };
+}
+
+describe('workstream lanes engine (D18)', () => {
+  const nowMs = Date.parse('2026-12-22T08:05:00Z');
+
+  it('collapses nested handoff chains into one lane, marks parents superseded, and routes main-branch one-offs to standaloneAgents', () => {
+    const sessions: RawSession[] = [
+      makeSession({
+        id: 'blog-05',
+        branch: 'claude/blog-story',
+        handoffGroupKey: 'handoff:local_abc',
+        summary: 'Blog writing 05: release',
+        updatedAt: '2026-12-22T06:00:00Z',
+      }),
+      makeSession({
+        id: 'blog-10',
+        active: true,
+        branch: 'claude/blog-story',
+        handoffGroupKey: 'handoff:local_abc',
+        summary: 'Blog writing 10: docs, release, phone check',
+        editedFiles: ['docs/ARCHITECTURE.md'],
+        lastActivity: 'Fixing consistency-check findings',
+        updatedAt: '2026-12-22T08:04:00Z',
+      }),
+      makeSession({
+        id: 'hb-09',
+        branch: 'feat/heartbeat-09',
+        worktreePath: '/repo/.claude/worktrees/heartbeat',
+        summary: 'Heartbeat 09: the health page',
+        editedFiles: ['web/health/page.tsx'],
+        updatedAt: '2026-12-22T07:50:00Z',
+      }),
+      makeSession({
+        id: 'blog-07',
+        branch: 'feat/blog-07-safety',
+        summary: 'Blog 07 server edits',
+        updatedAt: '2026-12-22T07:00:00Z',
+      }),
+      makeSession({
+        id: 'branding',
+        branch: 'v2',
+        summary: 'App branding folder',
+        updatedAt: '2026-12-21T23:00:00Z',
+      }),
+    ];
+
+    const agents = buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length);
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents,
+      worktrees: [
+        { path: '/repo', branch: 'v2', isMain: true },
+        { path: '/repo/.claude/worktrees/heartbeat', branch: 'feat/heartbeat-09', isMain: false },
+      ],
+      defaultBranch: 'v2',
+      waitingSessionIds: new Set(['hb-09']),
+      nowMs,
+    });
+
+    expect(res.lanes).toHaveLength(3);
+    // Sorted Live -> Waiting -> Idle
+    expect(res.lanes.map((l) => [l.name, l.status])).toEqual([
+      ['blog-story', 'live'],
+      ['heartbeat-09', 'waiting'],
+      ['blog-07-safety', 'idle'],
+    ]);
+
+    const blogLane = res.lanes[0];
+    expect(blogLane.handoffCount).toBe(2);
+    expect(blogLane.tip.id).toBe('blog-10');
+    expect(blogLane.trail.map((t) => t.id)).toEqual(['blog-05', 'blog-10']);
+    expect(res.supersededSessionIds.has('blog-05')).toBe(true);
+    expect(res.supersededSessionIds.has('blog-10')).toBe(false);
+
+    expect(res.standaloneAgents.map((a) => a.id)).toEqual(['branding']);
+  });
+
+  it('drops lanes older than 24h unless backed by an open non-main worktree', () => {
+    const sessions: RawSession[] = [
+      makeSession({
+        id: 'old-closed',
+        branch: 'feat/old-closed',
+        summary: 'Old closed branch',
+        updatedAt: '2026-12-20T01:00:00Z',
+      }),
+      makeSession({
+        id: 'old-open-wt',
+        branch: 'feat/open-wt',
+        worktreePath: '/repo/.claude/worktrees/open-wt',
+        summary: 'Long-lived open worktree',
+        updatedAt: '2026-12-20T01:00:00Z',
+      }),
+    ];
+
+    const agents = buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length);
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents,
+      worktrees: [
+        { path: '/repo', branch: 'main', isMain: true },
+        { path: '/repo/.claude/worktrees/open-wt', branch: 'feat/open-wt', isMain: false },
+      ],
+      defaultBranch: 'main',
+      nowMs,
+    });
+
+    expect(res.lanes).toHaveLength(1);
+    expect(res.lanes[0].tip.id).toBe('old-open-wt');
+  });
+
+  it('produces unique lane IDs for long worktree paths, chains parentSessionId, and respects custom defaultBranch', () => {
+    const wt1 = '/Users/rutvijdhotey/Documents/Antigravity Projects/notebound/.claude/worktrees/blog-story-lane';
+    const wt2 = '/Users/rutvijdhotey/Documents/Antigravity Projects/notebound/.claude/worktrees/heartbeat-lane';
+    const sessions: RawSession[] = [
+      makeSession({
+        id: 'wt-1',
+        branch: 'v2',
+        worktreePath: wt1,
+        summary: 'Blog worktree',
+        updatedAt: '2026-12-22T08:03:00Z',
+      }),
+      makeSession({
+        id: 'wt-2',
+        branch: 'v2',
+        worktreePath: wt2,
+        summary: 'Heartbeat worktree',
+        updatedAt: '2026-12-22T08:02:00Z',
+      }),
+      makeSession({
+        id: 'parent-1',
+        branch: 'v2',
+        summary: 'Parent chat',
+        updatedAt: '2026-12-22T07:00:00Z',
+      }),
+      makeSession({
+        id: 'child-1',
+        parentSessionId: 'parent-1',
+        branch: 'v2',
+        summary: 'Child chat',
+        updatedAt: '2026-12-22T08:01:00Z',
+      }),
+    ];
+
+    const agents = buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length);
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents,
+      worktrees: [
+        { path: '/Users/rutvijdhotey/Documents/Antigravity Projects/notebound', branch: 'v2', isMain: true },
+        { path: wt1, branch: 'v2', isMain: false },
+        { path: wt2, branch: 'v2', isMain: false },
+      ],
+      defaultBranch: 'v2',
+      nowMs,
+    });
+
+    expect(res.lanes).toHaveLength(3);
+    const ids = new Set(res.lanes.map((l) => l.id));
+    expect(ids.size).toBe(3);
+    // Worktrees on defaultBranch 'v2' use worktree basename, not 'v2'
+    expect(res.lanes.map((l) => l.name)).toContain('blog-story-lane');
+    expect(res.lanes.map((l) => l.name)).toContain('heartbeat-lane');
+    // parentSessionId chain collapsed into 1 lane and marked parent superseded
+    const chainLane = res.lanes.find((l) => l.tip.id === 'child-1');
+    expect(chainLane?.handoffCount).toBe(2);
+    expect(res.supersededSessionIds.has('parent-1')).toBe(true);
+  });
+});

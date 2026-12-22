@@ -230,6 +230,12 @@ export interface HookEvent {
   command?: string;
 }
 
+export interface GitWorktreeInfo {
+  path: string;
+  branch: string;
+  isMain: boolean;
+}
+
 export interface RawSession {
   id: string;
   name: string;
@@ -246,6 +252,12 @@ export interface RawSession {
   recentUserAnswers?: string[];
   ticket?: string;
   summary?: string;
+  customTitle?: string;
+  branch?: string;
+  worktreePath?: string;
+  handoffGroupKey?: string;
+  parentSessionId?: string;
+  lastActivity?: string;
   workType?: WorkType;
   progressPct?: number;
   log: string[];
@@ -253,6 +265,35 @@ export interface RawSession {
   updatedAt: string;
   filePath?: string;
   deepLink?: string;
+}
+
+export type LaneStatus = 'live' | 'waiting' | 'idle';
+
+export interface LaneTrailItem {
+  id: string;
+  title: string;
+  updatedAt: string;
+  age: string;
+  active: boolean;
+  costLabel?: string;
+}
+
+export interface WorkstreamLane {
+  id: string;
+  name: string;
+  branch?: string;
+  worktreePath?: string;
+  tool: ToolKind;
+  status: LaneStatus;
+  statusLabel: string;
+  tip: AgentTask;
+  activity: string;
+  handoffCount: number;
+  trail: LaneTrailItem[];
+  totalCostUsd: number;
+  totalCostLabel: string;
+  updatedAt: string;
+  age: string;
 }
 
 export interface ProjectSnapshot {
@@ -266,6 +307,8 @@ export interface ProjectSnapshot {
   prsOpen: PrItem[];
   prsMerged: MergedPrItem[];
   agents: AgentTask[];
+  lanes?: WorkstreamLane[];
+  standaloneAgents?: AgentTask[];
   alerts: AlertItem[];
   moves: ExecutiveMove[];
   progress: ProjectProgress;

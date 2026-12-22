@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import type { ProjectSnapshot, ToolKind } from '../types.js';
@@ -361,6 +362,7 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
   let lastError: string | undefined;
   let statusMessage: string | undefined;
   let selectedIndex = 0;
+  let expandedLaneId: string | undefined;
   let harnessFilter: HarnessFilter = opts.initialHarness ?? 'all';
   let featureFilter: string | undefined = opts.initialFeature?.trim() || undefined;
   let showWorkflow = false;
@@ -420,6 +422,7 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
           noColor,
           hyperlinks: !noColor,
           selectedIndex: items.length > 0 ? selectedIndex : undefined,
+          expandedLaneId,
           harnessFilter,
           featureFilter,
           showWorkflow,
@@ -721,11 +724,15 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     }
     const gen = generation;
     const repo = currentSnapshot.repoPath;
+    const targetRepoPath =
+      item.kind === 'lane' && item.worktreePath && existsSync(item.worktreePath)
+        ? item.worktreePath
+        : repo;
     try {
       const res = await openChatFn({
         tool: item.tool,
         sessionId: item.sessionId,
-        repoPath: repo,
+        repoPath: targetRepoPath,
         deepLink: item.deepLink,
       });
       if (closing || gen !== generation) return;
@@ -748,7 +755,7 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
       cleanup();
       return;
     }
-    if (key === '\x1b[A' || key === '\x1bOA' || key === 'k' || key === 'K') {
+    if (key === '\x1b[A' || key === '\x1bOA' || key === '\x1b[D' || key === '\x1bOD' || key === 'k' || key === 'K') {
       const items = clampSelection();
       if (items.length > 0) {
         selectedIndex = (selectedIndex - 1 + items.length) % items.length;
@@ -757,11 +764,21 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
       }
       return;
     }
-    if (key === '\x1b[B' || key === '\x1bOB' || key === 'j' || key === 'J') {
+    if (key === '\x1b[B' || key === '\x1bOB' || key === '\x1b[C' || key === '\x1bOC' || key === 'j' || key === 'J') {
       const items = clampSelection();
       if (items.length > 0) {
         selectedIndex = (selectedIndex + 1) % items.length;
         statusMessage = undefined;
+        renderFrame();
+      }
+      return;
+    }
+    if (key === 'l' || key === 'L') {
+      const items = clampSelection();
+      const item = items[selectedIndex];
+      if (item && item.kind === 'lane') {
+        expandedLaneId = expandedLaneId === item.id ? undefined : item.id;
+        statusMessage = expandedLaneId ? `Expanded trail: ${item.label}` : 'Collapsed lane trail';
         renderFrame();
       }
       return;
@@ -828,6 +845,7 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
       if (projects.length > 1) {
         activeIndex = (activeIndex + 1) % projects.length;
         selectedIndex = 0;
+        expandedLaneId = undefined;
         featureFilter = undefined;
         showWorkflow = false;
         statusMessage = undefined;

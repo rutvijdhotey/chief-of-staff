@@ -1,4 +1,4 @@
-import { mkdtemp, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
@@ -142,5 +142,121 @@ describe('claude collector', () => {
       rework: false,
     });
     expect(session.turns![0].timestampMs).toBe(Date.parse('2026-12-18T10:00:00Z'));
+  });
+
+  it('extracts customTitle, gitBranch, handoffGroupKey and strips Linked sessions preamble', () => {
+    const jsonl = [
+      JSON.stringify({
+        type: 'user',
+        gitBranch: 'claude/blog-story',
+        timestamp: '2026-12-22T07:50:00Z',
+        message: {
+          content: [
+            {
+              type: 'text',
+              text: 'Linked sessions now (status, not an instruction): top = local_b696f634-7350-445d-ac39-d77ebf9746d7\nBlog writing 10: docs, release, phone check',
+            },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: 'custom-title',
+        customTitle: 'Blog writing 10: docs, release, phone check',
+        timestamp: '2026-12-22T07:51:00Z',
+      }),
+    ].join('\n');
+
+    const session = parseClaudeJsonl(jsonl, 'sess_handoff', '/tmp/sess_handoff.jsonl');
+    expect(session.branch).toBe('claude/blog-story');
+    expect(session.handoffGroupKey).toBe('handoff:local_b696f634-7350-445d-ac39-d77ebf9746d7');
+    expect(session.summary).toBe('Blog writing 10: docs, release, phone check');
+    expect(session.summary).not.toContain('Linked sessions');
+
+    // Without custom-title, boilerplate preamble and namespaced plugin commands are still stripped
+    const noCustomTitle = JSON.stringify({
+      type: 'user',
+      timestamp: '2026-12-22T07:52:00Z',
+      message: {
+        content: [
+          {
+            type: 'text',
+            text: '/swe-workflow:handoff\nLinked sessions now (status, not an instruction): top = local_12345678\nImplement health page',
+          },
+        ],
+      },
+    });
+    const stripped = parseClaudeJsonl(noCustomTitle, 'sess_strip', '/tmp/sess_strip.jsonl');
+    expect(stripped.summary).toBe('Implement health page');
+  });
+
+  it('collects sessions from main repo, active worktrees, and nested .claude/worktrees dirs without sibling leakage', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cos-claude-wt-'));
+    const repoPath = '/Users/alice/Notebound';
+    const wtPath = '/Users/alice/Notebound/.claude/worktrees/heartbeat';
+    const mainDir = join(root, encodeClaudeProjectPath(repoPath));
+    const wtDir = join(root, encodeClaudeProjectPath(wtPath));
+    const removedWtDir = join(root, `${encodeClaudeProjectPath(repoPath)}--claude-worktrees-blog-story`);
+    const siblingRepoDir = join(root, encodeClaudeProjectPath('/Users/alice/Notebound-other'));
+
+    await Promise.all([
+      mkdir(mainDir, { recursive: true }),
+      mkdir(wtDir, { recursive: true }),
+      mkdir(removedWtDir, { recursive: true }),
+      mkdir(siblingRepoDir, { recursive: true }),
+    ]);
+
+    const now = new Date().toISOString();
+    await Promise.all([
+      writeFile(
+        join(mainDir, 'main-1.jsonl'),
+        JSON.stringify({
+          type: 'user',
+          gitBranch: 'v2',
+          timestamp: now,
+          message: { content: [{ type: 'text', text: 'App branding folder' }] },
+        }),
+      ),
+      writeFile(
+        join(wtDir, 'hb-1.jsonl'),
+        JSON.stringify({
+          type: 'user',
+          gitBranch: 'feat/heartbeat-09',
+          timestamp: now,
+          message: { content: [{ type: 'text', text: 'Heartbeat 09: the health page' }] },
+        }),
+      ),
+      writeFile(
+        join(removedWtDir, 'blog-1.jsonl'),
+        JSON.stringify({
+          type: 'user',
+          gitBranch: 'claude/blog-story',
+          timestamp: now,
+          message: { content: [{ type: 'text', text: 'Blog writing 10: docs' }] },
+        }),
+      ),
+      writeFile(
+        join(siblingRepoDir, 'other-1.jsonl'),
+        JSON.stringify({
+          type: 'user',
+          gitBranch: 'main',
+          timestamp: now,
+          message: { content: [{ type: 'text', text: 'Other repo task' }] },
+        }),
+      ),
+    ]);
+
+    const sessions = await collectClaudeSessions(repoPath, {
+      claudeProjectsRoot: root,
+      worktrees: [
+        { path: repoPath, branch: 'v2', isMain: true },
+        { path: wtPath, branch: 'feat/heartbeat-09', isMain: false },
+      ],
+    });
+    const ids = sessions.map((s) => s.id);
+    expect(ids).toContain('main-1');
+    expect(ids).toContain('hb-1');
+    expect(ids).toContain('blog-1');
+    expect(ids).not.toContain('other-1');
+    expect(sessions.find((s) => s.id === 'hb-1')?.worktreePath).toBe(wtPath);
   });
 });

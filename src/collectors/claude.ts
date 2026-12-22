@@ -1,9 +1,10 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { RawSession, TurnUsage } from '../types.js';
+import type { GitWorktreeInfo, RawSession, TurnUsage } from '../types.js';
 import {
   cleanChatBrief,
+  extractHandoffGroupKey,
   extractTicket,
   inferWorkType,
   isQuestionText,
@@ -15,11 +16,17 @@ export function encodeClaudeProjectPath(repoPath: string): string {
   return normalized.replace(/[^a-zA-Z0-9-]/g, '-');
 }
 
+export interface ParseClaudeMeta {
+  worktreePath?: string;
+  defaultBranch?: string;
+}
+
 export function parseClaudeJsonl(
   content: string,
   sessionId: string,
   filePath: string,
   repoPath?: string,
+  meta?: ParseClaudeMeta,
 ): RawSession {
   const lines = content.split('\n');
   let totalTokens = 0;
@@ -31,6 +38,11 @@ export function parseClaudeJsonl(
   let lastAssistantText = '';
   let ticket: string | undefined;
   let summary: string | undefined;
+  let customTitle: string | undefined;
+  let branch: string | undefined = meta?.defaultBranch;
+  let handoffGroupKey: string | undefined;
+  let parentSessionId: string | undefined;
+  let lastActivity: string | undefined;
 
   const editedSet = new Set<string>();
   const fileEditCounts: Record<string, number> = Object.create(null);
@@ -70,6 +82,30 @@ export function parseClaudeJsonl(
     }
 
     const type = typeof entry.type === 'string' ? entry.type : '';
+    if (typeof entry.gitBranch === 'string' && entry.gitBranch.trim()) {
+      branch = entry.gitBranch.trim();
+    }
+    if (typeof entry.parentSessionId === 'string' && entry.parentSessionId.trim()) {
+      parentSessionId = entry.parentSessionId.trim();
+    }
+    if (type === 'custom-title' || type === 'summary') {
+      const candidate =
+        typeof entry.customTitle === 'string'
+          ? entry.customTitle
+          : typeof entry.title === 'string'
+            ? entry.title
+            : typeof entry.summary === 'string'
+              ? entry.summary
+              : '';
+      const cleanedTitle = cleanChatBrief(candidate, 100);
+      if (cleanedTitle) {
+        customTitle = cleanedTitle;
+      }
+    } else if (typeof entry.customTitle === 'string' && entry.customTitle.trim()) {
+      const cleanedTitle = cleanChatBrief(entry.customTitle, 100);
+      if (cleanedTitle) customTitle = cleanedTitle;
+    }
+
     const message = (entry.message ?? {}) as Record<string, unknown>;
     const usage = (message.usage ?? {}) as Record<string, unknown>;
 
@@ -139,6 +175,7 @@ export function parseClaudeJsonl(
               fileLastEditedAt[norm] = Math.max(fileLastEditedAt[norm] ?? 0, lineTsMs);
             }
             log.push(`[tool] ${block.name} ${norm}`);
+            lastActivity = `${block.name} ${norm}`;
           } else {
             log.push(`[tool] ${block.name}`);
           }
@@ -151,6 +188,8 @@ export function parseClaudeJsonl(
         lastAssistantText = joined;
         lastTurnRole = 'assistant';
         if (!ticket) ticket = extractTicket(joined);
+        const briefAct = cleanChatBrief(joined, 140);
+        if (briefAct) lastActivity = briefAct;
         log.push(`[claude] ${joined.slice(0, 180)}`);
       }
     } else if (type === 'user') {
@@ -170,6 +209,9 @@ export function parseClaudeJsonl(
           if (text) {
             hasUserText = true;
             recentUserAnswers.push(text.slice(0, 300));
+            if (!handoffGroupKey) {
+              handoffGroupKey = extractHandoffGroupKey(text);
+            }
             if (!summary) {
               const cleaned = cleanChatBrief(text, 100);
               if (cleaned) summary = cleaned;
@@ -209,9 +251,16 @@ export function parseClaudeJsonl(
     recentUserAnswers: recentUserAnswers.slice(-10),
     ticket: ticket ?? 'GENERAL',
     summary:
+      customTitle ||
       summary ||
       (pendingQuestion ? cleanChatBrief(pendingQuestion, 80) : undefined) ||
       (editedSet.size > 0 ? `Editing ${[...editedSet][0]}` : 'Claude session'),
+    customTitle,
+    branch,
+    worktreePath: meta?.worktreePath,
+    handoffGroupKey,
+    parentSessionId,
+    lastActivity,
     workType: inferWorkType(toolNames, Boolean(pendingQuestion)),
     progressPct: pendingQuestion ? 70 : active ? 50 : 100,
     log: log.slice(-20),
@@ -221,14 +270,17 @@ export function parseClaudeJsonl(
   };
 }
 
-export async function collectClaudeSessions(
-  repoPath: string,
-  claudeProjectsDir?: string,
-): Promise<RawSession[]> {
-  const dir =
-    claudeProjectsDir ??
-    join(homedir(), '.claude', 'projects', encodeClaudeProjectPath(repoPath));
+export interface CollectClaudeOptions {
+  claudeProjectsDir?: string;
+  claudeProjectsRoot?: string;
+  worktrees?: GitWorktreeInfo[];
+}
 
+async function collectFromSingleClaudeDir(
+  dir: string,
+  repoPath: string,
+  meta?: ParseClaudeMeta,
+): Promise<RawSession[]> {
   let entries: string[];
   try {
     entries = await readdir(dir);
@@ -265,7 +317,7 @@ export async function collectClaudeSessions(
     try {
       const content = await readFile(fullPath, 'utf8');
       const sessionId = basename(file, '.jsonl');
-      const parsed = parseClaudeJsonl(content, sessionId, fullPath, repoPath);
+      const parsed = parseClaudeJsonl(content, sessionId, fullPath, repoPath, meta);
       if (parsed.updatedAt === new Date(0).toISOString()) {
         parsed.updatedAt = mtimeIso;
       }
@@ -275,5 +327,76 @@ export async function collectClaudeSessions(
     }
   }
 
-  return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return sessions;
+}
+
+export async function collectClaudeSessions(
+  repoPath: string,
+  claudeProjectsDirOrOpts?: string | CollectClaudeOptions,
+): Promise<RawSession[]> {
+  if (typeof claudeProjectsDirOrOpts === 'string') {
+    const sessions = await collectFromSingleClaudeDir(claudeProjectsDirOrOpts, repoPath);
+    return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  const opts = claudeProjectsDirOrOpts ?? {};
+  if (opts.claudeProjectsDir) {
+    const sessions = await collectFromSingleClaudeDir(opts.claudeProjectsDir, repoPath);
+    return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  const projectsRoot = opts.claudeProjectsRoot ?? join(homedir(), '.claude', 'projects');
+  const mainEncoded = encodeClaudeProjectPath(repoPath);
+  const dirsToScan = new Map<string, ParseClaudeMeta>();
+  dirsToScan.set(join(projectsRoot, mainEncoded), {});
+
+  for (const wt of opts.worktrees ?? []) {
+    const wtEncoded = encodeClaudeProjectPath(wt.path);
+    const wtDir = join(projectsRoot, wtEncoded);
+    dirsToScan.set(wtDir, {
+      worktreePath: wt.isMain ? undefined : wt.path,
+      defaultBranch: wt.branch && wt.branch !== 'unknown' ? wt.branch : undefined,
+    });
+  }
+
+  // Bounded prefix scan for `.claude/worktrees/*` dirs under this repo modified within 24h
+  const nestedWorktreePrefix = `${mainEncoded}--claude-worktrees-`;
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  try {
+    const rootEntries = await readdir(projectsRoot);
+    for (const entry of rootEntries) {
+      if (!entry.startsWith(nestedWorktreePrefix)) continue;
+      const fullDir = join(projectsRoot, entry);
+      if (dirsToScan.has(fullDir)) continue;
+      const wtSlug = entry.slice(nestedWorktreePrefix.length);
+      if (!wtSlug) continue;
+      try {
+        const dirInfo = await stat(fullDir);
+        if (dirInfo.mtimeMs < cutoff24h) continue;
+      } catch {
+        continue;
+      }
+      dirsToScan.set(fullDir, {
+        worktreePath: join(repoPath, '.claude', 'worktrees', wtSlug),
+      });
+    }
+  } catch {
+    // ~/.claude/projects unavailable
+  }
+
+  const nestedResults = await Promise.all(
+    [...dirsToScan.entries()].map(([dir, meta]) => collectFromSingleClaudeDir(dir, repoPath, meta)),
+  );
+
+  const byId = new Map<string, RawSession>();
+  for (const list of nestedResults) {
+    for (const sess of list) {
+      const existing = byId.get(sess.id);
+      if (!existing || sess.updatedAt > existing.updatedAt) {
+        byId.set(sess.id, sess);
+      }
+    }
+  }
+
+  return [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

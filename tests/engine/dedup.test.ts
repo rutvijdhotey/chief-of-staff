@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DedupEngine, computeNextMoves, getAlertFingerprint } from '../../src/engine/dedup.js';
 import { detectStaleWork } from '../../src/engine/rework.js';
+import { isQuestionText } from '../../src/collectors/shared.js';
 
 describe('dedup engine', () => {
   it('auto-resolves a question answered in another session and caches by hash', async () => {
@@ -43,13 +44,23 @@ describe('dedup engine', () => {
       updatedAt: '2026-12-12T12:00:00Z',
     };
 
-    const r1 = await engine.evaluate({ sessions: [s1, s2], mergedPrs: [], hookEvents: [] });
+    const r1 = await engine.evaluate({
+      sessions: [s1, s2],
+      mergedPrs: [],
+      hookEvents: [],
+      nowMs: Date.parse('2026-12-12T10:30:00Z'),
+    });
     expect(r1.needsMe).toHaveLength(0);
     expect(r1.autoResolved).toHaveLength(1);
     expect(r1.autoResolved[0].reason).toContain('sqlite-vec');
 
     // Second run with identical hash must hit cache, not call LLM again
-    await engine.evaluate({ sessions: [s1, s2], mergedPrs: [], hookEvents: [] });
+    await engine.evaluate({
+      sessions: [s1, s2],
+      mergedPrs: [],
+      hookEvents: [],
+      nowMs: Date.parse('2026-12-12T10:30:00Z'),
+    });
     expect(llmCalls).toBe(1);
   });
 
@@ -74,7 +85,8 @@ describe('dedup engine', () => {
       updatedAt: '2026-12-12T10:00:00Z',
     };
 
-    const r1 = await engine.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [] });
+    const evalNowMs = Date.parse('2026-12-12T10:30:00Z');
+    const r1 = await engine.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [], nowMs: evalNowMs });
     await engine.restoreAutoResolved(r1.autoResolved[0].id);
 
     // Reload from disk to prove persistence across restarts
@@ -82,7 +94,7 @@ describe('dedup engine', () => {
       cachePath,
       llmCompare: async () => ({ resolved: true, reason: 'Matched PR #104' }),
     });
-    const r2 = await engine2.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [] });
+    const r2 = await engine2.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [], nowMs: evalNowMs });
     expect(r2.needsMe).toHaveLength(1);
     expect(r2.needsMe[0].kind).toBe('Restored');
     expect(r2.autoResolved).toHaveLength(0);
@@ -108,6 +120,7 @@ describe('dedup engine', () => {
       sessions: [s1],
       mergedPrs: [{ id: 'pr-104', num: 104, title: 'docs(plan)', mergedAt: '2h ago', summary: '' }],
       hookEvents: [],
+      nowMs: Date.parse('2026-12-12T10:30:00Z'),
     });
     expect(r.autoResolved).toHaveLength(1);
     expect(r.autoResolved[0].reason).toContain('#104');
@@ -156,11 +169,12 @@ describe('dedup engine', () => {
       updatedAt: '2026-12-12T10:00:00Z',
     };
 
-    const r1 = await engine.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [] });
+    const evalNowMs = Date.parse('2026-12-12T10:30:00Z');
+    const r1 = await engine.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [], nowMs: evalNowMs });
     expect(r1.needsMe).toHaveLength(1);
     expect(calls).toBe(1);
 
-    const r2 = await engine.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [] });
+    const r2 = await engine.evaluate({ sessions: [s1], mergedPrs: [], hookEvents: [], nowMs: evalNowMs });
     expect(r2.autoResolved).toHaveLength(1);
     expect(calls).toBe(2);
   });
@@ -347,5 +361,101 @@ describe('dedup engine', () => {
     await expect(engine4.dismissAlert('fail-1', 'fp-1')).rejects.toThrow();
     await chmod(roDir, 0o700);
     await expect(engine4.dismissAlert('ok-2', 'fp-2')).resolves.toBeUndefined();
+  });
+
+  it('never emits Thrash Escalation, drops superseded/stale (>2h) questions, and rejects info-only status updates (D18)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cos-d18-triage-'));
+    const engine = new DedupEngine({ cachePath: join(dir, 'cache.json') });
+    const nowMs = Date.parse('2026-12-22T08:00:00Z');
+
+    const res = await engine.evaluate({
+      sessions: [
+        {
+          id: 'thrash-session',
+          name: 'claude-thrash',
+          tool: 'claude',
+          active: true,
+          editedFiles: ['src/app.ts'],
+          totalTokens: 5000,
+          failedToolRuns: 8,
+          log: [],
+          parseWarnings: 0,
+          updatedAt: '2026-12-22T07:59:00Z',
+        },
+        {
+          id: 'stale-q',
+          name: 'claude-stale',
+          tool: 'claude',
+          active: false,
+          editedFiles: [],
+          totalTokens: 1000,
+          failedToolRuns: 0,
+          pendingQuestion: 'Should we rename the folder?',
+          log: [],
+          parseWarnings: 0,
+          updatedAt: '2026-12-22T04:00:00Z', // 4h old -> dropped
+        },
+        {
+          id: 'superseded-parent',
+          name: 'claude-parent',
+          tool: 'claude',
+          active: false,
+          editedFiles: [],
+          totalTokens: 1000,
+          failedToolRuns: 0,
+          pendingQuestion: 'Should we merge ticket 09?',
+          log: [],
+          parseWarnings: 0,
+          updatedAt: '2026-12-22T07:50:00Z',
+        },
+        {
+          id: 'fresh-q',
+          name: 'claude-fresh',
+          tool: 'claude',
+          active: true,
+          editedFiles: [],
+          totalTokens: 1000,
+          failedToolRuns: 0,
+          pendingQuestion: 'Ready to open PR into v2?',
+          log: [],
+          parseWarnings: 0,
+          updatedAt: '2026-12-22T07:55:00Z',
+        },
+        {
+          id: 'bad-ts-q',
+          name: 'claude-bad-ts',
+          tool: 'claude',
+          active: false,
+          editedFiles: [],
+          totalTokens: 1000,
+          failedToolRuns: 0,
+          pendingQuestion: 'Should we keep this?',
+          log: [],
+          parseWarnings: 0,
+          updatedAt: 'not-a-timestamp',
+        },
+      ],
+      mergedPrs: [],
+      hookEvents: [
+        {
+          id: 'hk-sup',
+          event: 'PermissionRequest',
+          tool: 'claude',
+          sessionId: 'superseded-parent',
+          message: 'Bash',
+          timestamp: '2026-12-22T07:58:00Z',
+        },
+      ],
+      nowMs,
+      supersededSessionIds: new Set(['superseded-parent']),
+    });
+
+    expect(res.needsMe.map((x) => x.sessionId)).toEqual(['fresh-q']);
+
+    // Tightened isQuestionText rejects status summaries with "approve" and bold headings
+    expect(isQuestionText('Blog writing 06, 08 and 09 merged. Release build ready for write, edit and approve check.')).toBe(false);
+    expect(isQuestionText("**What's in driftbook-brand?**")).toBe(false);
+    expect(isQuestionText('Ready to open PR into v2?')).toBe(true);
+    expect(isQuestionText('Should we use silent mutex retry or force re-auth?')).toBe(true);
   });
 });

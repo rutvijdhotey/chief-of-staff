@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
   collectGhMilestones,
+  collectGitWorktrees,
   collectPrs24h,
   fetchPrCiStatus,
   mergePullRequest,
+  parseGitWorktreePorcelain,
 } from '../../src/collectors/git-gh.js';
 
 describe('git-gh collector', () => {
@@ -80,6 +82,43 @@ describe('git-gh collector', () => {
 
     const degraded = await collectGhMilestones('/repo', async () => {
       throw new Error('no remote');
+    });
+    expect(degraded).toEqual([]);
+  });
+
+  it('parses git worktree list --porcelain output and degrades cleanly on error', async () => {
+    const porcelain = [
+      'worktree /Users/alice/Notebound',
+      'HEAD abc123',
+      'branch refs/heads/v2',
+      '',
+      'worktree /Users/alice/Notebound/.claude/worktrees/blog-story',
+      'HEAD def456',
+      'branch refs/heads/claude/blog-story',
+      '',
+      'worktree /Users/alice/Notebound/.claude/worktrees/heartbeat',
+      'HEAD 7890ab',
+      'detached',
+      '',
+    ].join('\n');
+
+    const parsed = parseGitWorktreePorcelain(porcelain, '/Users/alice/Notebound');
+    expect(parsed).toEqual([
+      { path: '/Users/alice/Notebound', branch: 'v2', isMain: true },
+      {
+        path: '/Users/alice/Notebound/.claude/worktrees/blog-story',
+        branch: 'claude/blog-story',
+        isMain: false,
+      },
+      {
+        path: '/Users/alice/Notebound/.claude/worktrees/heartbeat',
+        branch: 'detached',
+        isMain: false,
+      },
+    ]);
+
+    const degraded = await collectGitWorktrees('/not-a-repo', async () => {
+      throw new Error('not a git repository');
     });
     expect(degraded).toEqual([]);
   });
