@@ -376,6 +376,7 @@ export class DedupEngine {
     const sessionsWithPermReq = new Set<string>();
     for (const ev of input.hookEvents) {
       if (ev.event === 'Stop') continue;
+      if (superseded?.has(ev.sessionId)) continue;
       const evMs = Date.parse(ev.timestamp);
       if (!Number.isFinite(evMs) || nowMs - evMs > HOOK_TTL_MS) continue;
       const stopMs = latestStopBySession.get(ev.sessionId);
@@ -428,7 +429,7 @@ export class DedupEngine {
       if (!s.pendingQuestion) continue;
       if (superseded?.has(s.id)) continue;
       const sessMs = Date.parse(s.updatedAt);
-      if (Number.isFinite(sessMs) && nowMs - sessMs > QUESTION_FRESHNESS_MS) continue;
+      if (!Number.isFinite(sessMs) || nowMs - sessMs > QUESTION_FRESHNESS_MS) continue;
       const kind = inferQuestionKind(s.pendingQuestion);
       const id = stableCandidateId('nm', s.id, s.pendingQuestion);
       candidates.push({

@@ -7,6 +7,7 @@ import type { HookEvent, ProjectSnapshot, ToolKind } from '../types.js';
 import { collectClaudeSessions, encodeClaudeProjectPath } from '../collectors/claude.js';
 import { collectAntigravitySessions } from '../collectors/antigravity.js';
 import {
+  collectDefaultBranch,
   collectGhMilestones,
   collectGitState,
   collectGitWorktrees,
@@ -64,6 +65,7 @@ export class CosAggregator {
   private readonly antigravityBrainDir: string;
   private readonly claudeProjectsRoot?: string;
   private readonly dedupEngines = new Map<string, DedupEngine>();
+  private readonly lastWorktreesByRepo = new Map<string, string[]>();
   private hookEvents: HookEvent[] = [];
   private registryQueue: Promise<unknown> = Promise.resolve();
   private rollingCache?: {
@@ -188,16 +190,22 @@ export class CosAggregator {
     const target = normalizeInitialProjectPath(repoPath ?? this.projects[0] ?? process.cwd());
 
     const worktrees = await collectGitWorktrees(target);
-    const [claudeSessions, agySessions, gitState, prData, ghMilestones] = await Promise.all([
-      collectClaudeSessions(target, {
-        claudeProjectsRoot: this.claudeProjectsRoot,
-        worktrees,
-      }),
-      collectAntigravitySessions(target),
-      collectGitState(target),
-      collectPrs24h(target),
-      collectGhMilestones(target),
-    ]);
+    this.lastWorktreesByRepo.set(
+      target,
+      worktrees.filter((w) => !w.isMain).map((w) => w.path),
+    );
+    const [claudeSessions, agySessions, gitState, defaultBranch, prData, ghMilestones] =
+      await Promise.all([
+        collectClaudeSessions(target, {
+          claudeProjectsRoot: this.claudeProjectsRoot,
+          worktrees,
+        }),
+        collectAntigravitySessions(target),
+        collectGitState(target),
+        collectDefaultBranch(target),
+        collectPrs24h(target),
+        collectGhMilestones(target),
+      ]);
 
     const sessions = [...claudeSessions, ...agySessions].sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
@@ -273,7 +281,7 @@ export class CosAggregator {
       sessions,
       agents: allAgents,
       worktrees,
-      defaultBranch: gitState.branch,
+      defaultBranch,
       nowMs,
     });
 
@@ -297,7 +305,7 @@ export class CosAggregator {
             sessions,
             agents: allAgents,
             worktrees,
-            defaultBranch: gitState.branch,
+            defaultBranch,
             waitingSessionIds,
             nowMs,
           })
@@ -406,15 +414,24 @@ export class CosAggregator {
 
     const claudeRoot = this.claudeProjectsRoot ?? join(homedir(), '.claude', 'projects');
     const encodedMain = encodeClaudeProjectPath(target);
-    const claudeDir = join(claudeRoot, encodedMain);
-    if (existsSync(claudeDir)) watchPaths.push(claudeDir);
+    const seenWatch = new Set<string>();
+    const addWatch = (p: string) => {
+      if (!seenWatch.has(p) && existsSync(p)) {
+        seenWatch.add(p);
+        watchPaths.push(p);
+      }
+    };
+    addWatch(join(claudeRoot, encodedMain));
+    for (const wtPath of this.lastWorktreesByRepo.get(target) ?? []) {
+      addWatch(join(claudeRoot, encodeClaudeProjectPath(wtPath)));
+    }
 
     const wtPrefix = `${encodedMain}--claude-worktrees-`;
     if (existsSync(claudeRoot)) {
       try {
         for (const entry of readdirSync(claudeRoot)) {
           if (entry.startsWith(wtPrefix)) {
-            watchPaths.push(join(claudeRoot, entry));
+            addWatch(join(claudeRoot, entry));
           }
         }
       } catch {

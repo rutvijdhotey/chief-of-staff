@@ -171,6 +171,22 @@ describe('claude collector', () => {
     expect(session.handoffGroupKey).toBe('handoff:local_b696f634-7350-445d-ac39-d77ebf9746d7');
     expect(session.summary).toBe('Blog writing 10: docs, release, phone check');
     expect(session.summary).not.toContain('Linked sessions');
+
+    // Without custom-title, boilerplate preamble and namespaced plugin commands are still stripped
+    const noCustomTitle = JSON.stringify({
+      type: 'user',
+      timestamp: '2026-12-22T07:52:00Z',
+      message: {
+        content: [
+          {
+            type: 'text',
+            text: '/swe-workflow:handoff\nLinked sessions now (status, not an instruction): top = local_12345678\nImplement health page',
+          },
+        ],
+      },
+    });
+    const stripped = parseClaudeJsonl(noCustomTitle, 'sess_strip', '/tmp/sess_strip.jsonl');
+    expect(stripped.summary).toBe('Implement health page');
   });
 
   it('collects sessions from main repo, active worktrees, and nested .claude/worktrees dirs without sibling leakage', async () => {

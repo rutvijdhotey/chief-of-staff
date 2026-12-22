@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import type { ProjectSnapshot, ToolKind } from '../types.js';
@@ -723,11 +724,15 @@ export async function runTerminalCockpit(opts: RunTerminalCockpitOptions): Promi
     }
     const gen = generation;
     const repo = currentSnapshot.repoPath;
+    const targetRepoPath =
+      item.kind === 'lane' && item.worktreePath && existsSync(item.worktreePath)
+        ? item.worktreePath
+        : repo;
     try {
       const res = await openChatFn({
         tool: item.tool,
         sessionId: item.sessionId,
-        repoPath: repo,
+        repoPath: targetRepoPath,
         deepLink: item.deepLink,
       });
       if (closing || gen !== generation) return;

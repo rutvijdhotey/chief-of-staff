@@ -43,7 +43,7 @@ export function isEditTool(toolName: string): boolean {
 }
 
 const BOILERPLATE_BRIEF_RE =
-  /^(?:linked sessions now\b|top\s*=\s*local_[a-f0-9-]+|parent\s*=\s*local_[a-f0-9-]+|---+|\*{3,}|\/[a-z0-9_-]+(?:\s|$))/i;
+  /^(?:linked sessions now\b|top\s*=\s*local_[a-f0-9-]+|parent\s*=\s*local_[a-f0-9-]+|---+|\*{3,}|\/[a-z0-9_:-]+(?:\s|$))/i;
 
 export function extractHandoffGroupKey(text: string): string | undefined {
   const raw = String(text ?? '');

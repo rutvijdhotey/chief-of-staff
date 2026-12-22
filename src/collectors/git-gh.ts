@@ -115,7 +115,8 @@ export function parseGitWorktreePorcelain(
       }
     }
     if (!wtPath || bare) continue;
-    const isMain = wtPath === normMain || out.length === 0 && !wtPath.includes('/.claude/worktrees/');
+    // In `git worktree list --porcelain`, the first non-bare entry is always the main worktree
+    const isMain = out.length === 0;
     out.push({
       path: wtPath,
       branch: branch || 'unknown',
@@ -124,6 +125,21 @@ export function parseGitWorktreePorcelain(
   }
 
   return out;
+}
+
+export async function collectDefaultBranch(
+  repoPath: string,
+  execFn: ExecFn = defaultExec,
+): Promise<string | undefined> {
+  try {
+    const res = await execFn('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], {
+      cwd: repoPath,
+    });
+    const ref = res.stdout.trim().replace(/^origin\//, '');
+    return ref || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function collectGitWorktrees(

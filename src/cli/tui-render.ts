@@ -19,6 +19,7 @@ export type SelectableItem =
       tool: ToolKind;
       sessionId: string;
       deepLink?: string;
+      worktreePath?: string;
       label: string;
     }
   | {
@@ -164,6 +165,7 @@ export function buildSelectableItems(snap: ProjectSnapshot): SelectableItem[] {
         tool: lane.tool,
         sessionId: lane.tip.id,
         deepLink: lane.tip.deepLink,
+        worktreePath: lane.worktreePath,
         label: sanitizeTerminalText(`${lane.name}: ${lane.tip.summary}`),
       });
     }
@@ -540,9 +542,28 @@ function isRawSessionHash(label: string): boolean {
   return /^(?:agy|claude)-[a-f0-9]{6,}$/i.test(label.trim());
 }
 
+function splitByDisplayCols(text: string, maxCols: number): [string, string] {
+  let vis = 0;
+  let i = 0;
+  while (i < text.length) {
+    const cp = text.codePointAt(i) ?? 0;
+    const step = cp > 0xffff ? 2 : 1;
+    const cw = charDisplayWidth(cp);
+    if (vis + cw > maxCols) {
+      if (i === 0) {
+        i += step;
+      }
+      break;
+    }
+    vis += cw;
+    i += step;
+  }
+  return [text.slice(0, i), text.slice(i).trim()];
+}
+
 function wrapTwoLines(text: string, maxCols: number): [string, string] {
   const clean = sanitizeTerminalText(text);
-  if (maxCols <= 2) return [clean.slice(0, maxCols), ''];
+  if (maxCols <= 2) return splitByDisplayCols(clean, Math.max(1, maxCols));
   if (visibleLength(clean) <= maxCols) return [clean, ''];
 
   const words = clean.split(' ');
@@ -557,8 +578,7 @@ function wrapTwoLines(text: string, maxCols: number): [string, string] {
     }
   }
   if (!line1) {
-    line1 = clean.slice(0, maxCols);
-    return [line1, clean.slice(maxCols).trim()];
+    return splitByDisplayCols(clean, maxCols);
   }
   const rest = words.slice(idx).join(' ').trim();
   return [line1, rest];

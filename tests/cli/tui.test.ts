@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   assertLoopbackDaemonUrl,
@@ -752,6 +755,134 @@ describe('runTerminalCockpit', () => {
     stdin.emit('data', Buffer.from('p'));
     stdin.emit('data', Buffer.from('\r'));
     expect(openChatSpy).not.toHaveBeenCalled();
+
+    stdin.emit('data', Buffer.from('q'));
+    await runPromise;
+  });
+
+  it('supports [←/→] lane selection, [l] trail toggle, and [↵] opening worktree lane tip in its worktree cwd (D18)', async () => {
+    const wtDir = await mkdtemp(join(tmpdir(), 'cos-tui-wt-'));
+    const stdout = new FakeStdout({ isTTY: true, columns: 150, rows: 36 });
+    const stdin = new FakeStdin();
+    const opened: Array<{ tool: string; sessionId: string; repoPath: string }> = [];
+
+    const laneSnap = makeSnapshot('Notebound', '/tmp/notebound');
+    laneSnap.alerts = [];
+    laneSnap.needsMe = [];
+    laneSnap.lanes = [
+      {
+        id: 'lane-1',
+        name: 'blog-story',
+        branch: 'claude/blog-story',
+        worktreePath: wtDir,
+        tool: 'claude',
+        status: 'live',
+        statusLabel: 'Coding',
+        tip: {
+          id: 'blog-10',
+          name: 'claude-blog10',
+          tool: 'claude',
+          ticket: 'T-10',
+          summary: 'Blog writing 10',
+          file: 'docs/ARCHITECTURE.md',
+          collision: false,
+          active: true,
+          workType: 'Coding',
+          progressPct: 60,
+          updatedAt: '2026-12-22T08:04:00Z',
+        },
+        activity: 'Editing docs',
+        handoffCount: 2,
+        trail: [
+          { id: 'blog-09', title: 'Blog 09', updatedAt: '2026-12-22T07:00:00Z', age: '1h ago', active: false },
+          { id: 'blog-10', title: 'Blog writing 10', updatedAt: '2026-12-22T08:04:00Z', age: 'now', active: true },
+        ],
+        totalCostUsd: 5,
+        totalCostLabel: '$5.00',
+        updatedAt: '2026-12-22T08:04:00Z',
+        age: 'live',
+      },
+      {
+        id: 'lane-2',
+        name: 'heartbeat',
+        branch: 'feat/heartbeat-09',
+        tool: 'claude',
+        status: 'waiting',
+        statusLabel: 'Waiting',
+        tip: {
+          id: 'hb-09',
+          name: 'claude-hb09',
+          tool: 'claude',
+          ticket: 'T-09',
+          summary: 'Heartbeat 09',
+          file: 'web/health/page.tsx',
+          collision: false,
+          active: false,
+          workType: 'Blocked',
+          progressPct: 70,
+          updatedAt: '2026-12-22T07:50:00Z',
+        },
+        activity: 'Ready for PR',
+        handoffCount: 1,
+        trail: [
+          { id: 'hb-09', title: 'Heartbeat 09', updatedAt: '2026-12-22T07:50:00Z', age: '12m ago', active: false },
+        ],
+        totalCostUsd: 2,
+        totalCostLabel: '$2.00',
+        updatedAt: '2026-12-22T07:50:00Z',
+        age: '12m ago',
+      },
+    ];
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/projects')) {
+        return new Response(JSON.stringify({ projects: ['/tmp/notebound'] }), { status: 200 });
+      }
+      if (url.includes('/api/snapshot')) {
+        return new Response(JSON.stringify(laneSnap), { status: 200 });
+      }
+      return new Promise<Response>((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => rej(new Error('Aborted')));
+      });
+    });
+
+    const runPromise = runTerminalCockpit({
+      daemonUrl: 'http://127.0.0.1:4848',
+      token: 'tok',
+      initialRepo: '/tmp/notebound',
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      stdout,
+      stdin,
+      openChat: async (target) => {
+        opened.push({ tool: target.tool, sessionId: target.sessionId, repoPath: target.repoPath });
+        return { ok: true, message: `Opened ${target.sessionId}` };
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('PARALLEL LANES');
+    });
+
+    // Press l on Lane 1 -> expands trail
+    stdin.emit('data', Buffer.from('l'));
+    await vi.waitFor(() => {
+      expect(stdout.output).toContain('Trail (blog-story · 2 chats):');
+    });
+
+    // Press Enter on Lane 1 -> opens in wtDir (worktree cwd!)
+    stdin.emit('data', Buffer.from('\r'));
+    await vi.waitFor(() => {
+      expect(opened).toEqual([{ tool: 'claude', sessionId: 'blog-10', repoPath: wtDir }]);
+    });
+
+    // Press Right arrow -> moves to Lane 2, Enter opens in main repoPath
+    stdin.emit('data', Buffer.from('\x1b[C'));
+    stdin.emit('data', Buffer.from('\r'));
+    await vi.waitFor(() => {
+      expect(opened).toHaveLength(2);
+      expect(opened[1]).toEqual({ tool: 'claude', sessionId: 'hb-09', repoPath: '/tmp/notebound' });
+    });
 
     stdin.emit('data', Buffer.from('q'));
     await runPromise;

@@ -705,5 +705,24 @@ describe('tui-render', () => {
     expect(out).toContain('Standalone (1): App branding folder ($0.54)');
     expect(out).toContain('[l] trail');
     expect(out).not.toContain('3 retries on width test');
+
+    // Narrow width with wide emoji/CJK unspaced title never overflows or corrupts surrogates
+    const narrowSnap = makeSnapshot({
+      alerts: [],
+      needsMe: [],
+      lanes: [
+        {
+          ...snap.lanes![0],
+          tip: {
+            ...snap.lanes![0].tip,
+            summary: '🚀🎉🔥日本語テスト文字列がとても長いタイトル',
+          },
+        },
+      ],
+    });
+    const narrowOut = renderCockpit(narrowSnap, { width: 54, height: 32, noColor: true });
+    for (const line of narrowOut.split('\n')) {
+      expect(visibleLength(line)).toBeLessThanOrEqual(54);
+    }
   });
 });

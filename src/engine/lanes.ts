@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import type {
   AgentTask,
@@ -25,9 +26,10 @@ function isDefaultBranch(branch: string | undefined, repoDefaultBranch?: string)
 function deriveLaneName(opts: {
   branch?: string;
   worktreePath?: string;
+  defaultBranch?: string;
   fallbackTitle: string;
 }): string {
-  if (opts.branch && !DEFAULT_BRANCH_NAMES.has(opts.branch.toLowerCase())) {
+  if (opts.branch && !isDefaultBranch(opts.branch, opts.defaultBranch)) {
     const stripped = opts.branch
       .replace(/^(?:feat|fix|chore|docs|build|claude|codex|agy|overnight)\//i, '')
       .trim();
@@ -64,15 +66,41 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
   );
   const waitingIds = input.waitingSessionIds ?? new Set<string>();
 
+  // Build parentSessionId chain keys so parent -> child sessions link into one handoff group
+  const sessionById = new Map(input.sessions.map((s) => [s.id, s]));
+  const hasChild = new Set<string>();
+  for (const s of input.sessions) {
+    if (s.parentSessionId) hasChild.add(s.parentSessionId);
+  }
+  const resolveParentChainKey = (s: RawSession): string | undefined => {
+    if (!s.parentSessionId && !hasChild.has(s.id)) return undefined;
+    let cur: RawSession | undefined = s;
+    let rootId = s.id;
+    const seen = new Set<string>([s.id]);
+    while (cur?.parentSessionId && !seen.has(cur.parentSessionId)) {
+      rootId = cur.parentSessionId;
+      seen.add(rootId);
+      cur = sessionById.get(rootId);
+    }
+    return `chain:${rootId}`;
+  };
+
+  const effectiveHandoffKey = new Map<string, string>();
+  for (const s of input.sessions) {
+    const k = s.handoffGroupKey ?? resolveParentChainKey(s);
+    if (k) effectiveHandoffKey.set(s.id, k);
+  }
+
   // Map handoffGroupKey -> canonical lane key if any session in the chain has a worktree or non-default branch
   const handoffToAnchor = new Map<string, string>();
   for (const s of input.sessions) {
-    if (!s.handoffGroupKey) continue;
+    const hKey = effectiveHandoffKey.get(s.id);
+    if (!hKey) continue;
     const normWt = s.worktreePath?.replace(/[/\\]+$/, '');
     if (normWt) {
-      handoffToAnchor.set(s.handoffGroupKey, `wt:${normWt}`);
-    } else if (!isDefaultBranch(s.branch, input.defaultBranch) && !handoffToAnchor.has(s.handoffGroupKey)) {
-      handoffToAnchor.set(s.handoffGroupKey, `branch:${s.branch}`);
+      handoffToAnchor.set(hKey, `wt:${normWt}`);
+    } else if (!isDefaultBranch(s.branch, input.defaultBranch) && !handoffToAnchor.has(hKey)) {
+      handoffToAnchor.set(hKey, `branch:${s.branch}`);
     }
   }
 
@@ -81,9 +109,10 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
 
   for (const s of input.sessions) {
     const normWt = s.worktreePath?.replace(/[/\\]+$/, '');
+    const hKey = effectiveHandoffKey.get(s.id);
     let key: string | null = null;
-    if (s.handoffGroupKey) {
-      key = handoffToAnchor.get(s.handoffGroupKey) ?? s.handoffGroupKey;
+    if (hKey) {
+      key = handoffToAnchor.get(hKey) ?? hKey;
     } else if (normWt) {
       key = `wt:${normWt}`;
     } else if (!isDefaultBranch(s.branch, input.defaultBranch)) {
@@ -116,7 +145,7 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
       [...sortedAsc].reverse().find((m) => m.worktreePath)?.worktreePath?.replace(/[/\\]+$/, '');
     const branch = [...sortedAsc]
       .reverse()
-      .find((m) => m.branch && !DEFAULT_BRANCH_NAMES.has(m.branch.toLowerCase()))?.branch;
+      .find((m) => m.branch && !isDefaultBranch(m.branch, input.defaultBranch))?.branch;
 
     const tipUpdatedMs = Date.parse(tipRaw.updatedAt);
     const ageMs = Number.isFinite(tipUpdatedMs) ? nowMs - tipUpdatedMs : Number.POSITIVE_INFINITY;
@@ -161,11 +190,15 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
         ? `Editing ${tipAgent.file}`
         : tipAgent.summary);
 
+    const keyHash = createHash('sha256').update(key).digest('hex').slice(0, 10);
+    const slug = key.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28);
+
     lanes.push({
-      id: `lane-${key.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48)}`,
+      id: `lane-${slug ? `${slug}-` : ''}${keyHash}`,
       name: deriveLaneName({
         branch,
         worktreePath,
+        defaultBranch: input.defaultBranch,
         fallbackTitle: tipAgent.summary,
       }),
       branch,

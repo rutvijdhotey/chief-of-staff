@@ -359,8 +359,9 @@ export async function collectClaudeSessions(
     });
   }
 
-  // Bounded prefix scan for `.claude/worktrees/*` dirs under this repo (catches recently removed worktrees within 24h)
+  // Bounded prefix scan for `.claude/worktrees/*` dirs under this repo modified within 24h
   const nestedWorktreePrefix = `${mainEncoded}--claude-worktrees-`;
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
   try {
     const rootEntries = await readdir(projectsRoot);
     for (const entry of rootEntries) {
@@ -369,6 +370,12 @@ export async function collectClaudeSessions(
       if (dirsToScan.has(fullDir)) continue;
       const wtSlug = entry.slice(nestedWorktreePrefix.length);
       if (!wtSlug) continue;
+      try {
+        const dirInfo = await stat(fullDir);
+        if (dirInfo.mtimeMs < cutoff24h) continue;
+      } catch {
+        continue;
+      }
       dirsToScan.set(fullDir, {
         worktreePath: join(repoPath, '.claude', 'worktrees', wtSlug),
       });

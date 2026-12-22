@@ -125,4 +125,62 @@ describe('workstream lanes engine (D18)', () => {
     expect(res.lanes).toHaveLength(1);
     expect(res.lanes[0].tip.id).toBe('old-open-wt');
   });
+
+  it('produces unique lane IDs for long worktree paths, chains parentSessionId, and respects custom defaultBranch', () => {
+    const wt1 = '/Users/rutvijdhotey/Documents/Antigravity Projects/notebound/.claude/worktrees/blog-story-lane';
+    const wt2 = '/Users/rutvijdhotey/Documents/Antigravity Projects/notebound/.claude/worktrees/heartbeat-lane';
+    const sessions: RawSession[] = [
+      makeSession({
+        id: 'wt-1',
+        branch: 'v2',
+        worktreePath: wt1,
+        summary: 'Blog worktree',
+        updatedAt: '2026-12-22T08:03:00Z',
+      }),
+      makeSession({
+        id: 'wt-2',
+        branch: 'v2',
+        worktreePath: wt2,
+        summary: 'Heartbeat worktree',
+        updatedAt: '2026-12-22T08:02:00Z',
+      }),
+      makeSession({
+        id: 'parent-1',
+        branch: 'v2',
+        summary: 'Parent chat',
+        updatedAt: '2026-12-22T07:00:00Z',
+      }),
+      makeSession({
+        id: 'child-1',
+        parentSessionId: 'parent-1',
+        branch: 'v2',
+        summary: 'Child chat',
+        updatedAt: '2026-12-22T08:01:00Z',
+      }),
+    ];
+
+    const agents = buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length);
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents,
+      worktrees: [
+        { path: '/Users/rutvijdhotey/Documents/Antigravity Projects/notebound', branch: 'v2', isMain: true },
+        { path: wt1, branch: 'v2', isMain: false },
+        { path: wt2, branch: 'v2', isMain: false },
+      ],
+      defaultBranch: 'v2',
+      nowMs,
+    });
+
+    expect(res.lanes).toHaveLength(3);
+    const ids = new Set(res.lanes.map((l) => l.id));
+    expect(ids.size).toBe(3);
+    // Worktrees on defaultBranch 'v2' use worktree basename, not 'v2'
+    expect(res.lanes.map((l) => l.name)).toContain('blog-story-lane');
+    expect(res.lanes.map((l) => l.name)).toContain('heartbeat-lane');
+    // parentSessionId chain collapsed into 1 lane and marked parent superseded
+    const chainLane = res.lanes.find((l) => l.tip.id === 'child-1');
+    expect(chainLane?.handoffCount).toBe(2);
+    expect(res.supersededSessionIds.has('parent-1')).toBe(true);
+  });
 });
