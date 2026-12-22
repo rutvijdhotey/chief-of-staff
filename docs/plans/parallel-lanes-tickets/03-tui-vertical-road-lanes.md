@@ -1,6 +1,6 @@
 # 03: TUI Variant A vertical road lanes & keyboard navigation
 
-**Design:** [2026-12-22-parallel-lanes-and-triage-design.md](../../specs/2026-12-22-parallel-lanes-and-triage-design.md) · **D-rows:** D18 · **Status:** To do
+**Design:** [2026-12-22-parallel-lanes-and-triage-design.md](../../specs/2026-12-22-parallel-lanes-and-triage-design.md) · **D-rows:** D18 · **Status:** Done
 **Blocked by:** 02
 **Needs Rutvij:** No
 

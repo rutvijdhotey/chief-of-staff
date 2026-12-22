@@ -593,4 +593,117 @@ describe('tui-render', () => {
     expect(compact).toContain('CAPACITY');
     expect(compact).toContain('ACTIVE AGENTS');
   });
+
+  it('renders Variant A vertical road lanes with dashed dividers, expandable trail, standalone strip, and no thrash callouts (D18)', () => {
+    const snap = makeSnapshot({
+      alerts: [],
+      needsMe: [],
+      lanes: [
+        {
+          id: 'lane-blog',
+          name: 'blog-story',
+          branch: 'claude/blog-story',
+          tool: 'claude',
+          status: 'live',
+          statusLabel: 'Coding',
+          tip: {
+            id: 'blog-10',
+            name: 'claude-blog10',
+            tool: 'claude',
+            ticket: 'T-10',
+            summary: 'Blog writing 10: docs, release, phone check',
+            file: 'docs/ARCHITECTURE.md',
+            collision: false,
+            active: true,
+            workType: 'Coding',
+            progressPct: 60,
+            updatedAt: '2026-12-22T08:04:00Z',
+            costUsd: 20.75,
+            costLabel: '$20.75',
+            contextPct: 38,
+          },
+          activity: 'Fixing consistency-check findings',
+          handoffCount: 2,
+          trail: [
+            { id: 'blog-09', title: 'Blog 09: approve and read', updatedAt: '2026-12-22T07:00:00Z', age: '1h ago', active: false, costLabel: '$8.20' },
+            { id: 'blog-10', title: 'Blog writing 10: docs, release, phone check', updatedAt: '2026-12-22T08:04:00Z', age: 'now', active: true, costLabel: '$12.55' },
+          ],
+          totalCostUsd: 20.75,
+          totalCostLabel: '$20.75',
+          updatedAt: '2026-12-22T08:04:00Z',
+          age: 'live',
+        },
+        {
+          id: 'lane-hb',
+          name: 'heartbeat',
+          branch: 'feat/heartbeat-09',
+          tool: 'claude',
+          status: 'waiting',
+          statusLabel: 'Waiting',
+          tip: {
+            id: 'hb-09',
+            name: 'claude-hb09',
+            tool: 'claude',
+            ticket: 'T-09',
+            summary: 'Heartbeat 09: the health page',
+            file: 'web/health/page.tsx',
+            collision: false,
+            active: false,
+            workType: 'Blocked',
+            progressPct: 70,
+            updatedAt: '2026-12-22T07:50:00Z',
+            costUsd: 9.4,
+            costLabel: '$9.40',
+            contextPct: 54,
+          },
+          activity: 'Waiting on PR go-ahead',
+          handoffCount: 5,
+          trail: [
+            { id: 'hb-09', title: 'Heartbeat 09: the health page', updatedAt: '2026-12-22T07:50:00Z', age: '12m ago', active: false, costLabel: '$9.40' },
+          ],
+          totalCostUsd: 9.4,
+          totalCostLabel: '$9.40',
+          updatedAt: '2026-12-22T07:50:00Z',
+          age: '12m ago',
+        },
+      ],
+      standaloneAgents: [
+        {
+          id: 'stand-1',
+          name: 'claude-brand',
+          tool: 'claude',
+          ticket: 'GENERAL',
+          summary: 'App branding folder',
+          file: '—',
+          collision: false,
+          active: false,
+          workType: 'Reviewing',
+          progressPct: 100,
+          updatedAt: '2026-12-21T23:00:00Z',
+          costUsd: 0.54,
+          costLabel: '$0.54',
+        },
+      ],
+    });
+
+    const out = renderCockpit(snap, {
+      width: 150,
+      height: 36,
+      noColor: true,
+      selectedIndex: 0,
+      expandedLaneId: 'lane-blog',
+    });
+
+    expect(out).toContain('PARALLEL LANES (2 workstreams · 1 live)');
+    expect(out).toContain('L1 · blog-story');
+    expect(out).toContain('L2 · heartbeat');
+    expect(out).toContain('┆');
+    expect(out).toContain('↳ 2 handoffs · live');
+    expect(out).toContain('↳ 5 handoffs · 12m ago');
+    expect(out).toContain('Trail (blog-story · 2 chats):');
+    expect(out).toContain('Blog 09: approve and read');
+    expect(out).toContain('Standalone (1): App branding folder ($0.54)');
+    expect(out).toContain('[l] trail');
+    expect(out).not.toContain('3 retries on width test');
+  });
 });

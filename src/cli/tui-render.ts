@@ -14,6 +14,14 @@ export type SelectableItem =
       label: string;
     }
   | {
+      kind: 'lane';
+      id: string;
+      tool: ToolKind;
+      sessionId: string;
+      deepLink?: string;
+      label: string;
+    }
+  | {
       kind: 'agent';
       id: string;
       tool: ToolKind;
@@ -33,6 +41,7 @@ export interface TuiRenderOptions {
   noColor?: boolean;
   hyperlinks?: boolean;
   selectedIndex?: number;
+  expandedLaneId?: string;
   harnessFilter?: HarnessFilter;
   featureFilter?: string;
   showWorkflow?: boolean;
@@ -69,6 +78,28 @@ export function filterSnapshotView(
     );
   });
 
+  const lanes = snap.lanes?.filter((lane) => {
+    if (harness !== 'all' && lane.tool !== harness) return false;
+    if (!feature) return true;
+    return (
+      matchesFeature(lane.name) ||
+      matchesFeature(lane.branch ?? '') ||
+      matchesFeature(lane.tip.summary) ||
+      matchesFeature(lane.tip.ticket) ||
+      matchesFeature(lane.tip.file)
+    );
+  });
+
+  const standaloneAgents = snap.standaloneAgents?.filter((ag) => {
+    if (harness !== 'all' && ag.tool !== harness) return false;
+    if (!feature) return true;
+    return (
+      matchesFeature(ag.summary) ||
+      matchesFeature(ag.ticket) ||
+      matchesFeature(ag.file)
+    );
+  });
+
   const alerts = feature
     ? snap.alerts.filter((a) => matchesFeature(`${a.title} ${a.detail} ${a.id}`))
     : snap.alerts;
@@ -94,6 +125,8 @@ export function filterSnapshotView(
     ...snap,
     needsMe,
     agents,
+    lanes,
+    standaloneAgents,
     alerts,
     progress: {
       ...snap.progress,
@@ -123,15 +156,28 @@ export function buildSelectableItems(snap: ProjectSnapshot): SelectableItem[] {
       label: sanitizeTerminalText(nm.sessionSummary || nm.title),
     });
   }
-  for (const ag of snap.agents.slice(0, 6)) {
-    items.push({
-      kind: 'agent',
-      id: ag.id,
-      tool: ag.tool,
-      sessionId: ag.id,
-      deepLink: ag.deepLink,
-      label: sanitizeTerminalText(ag.summary),
-    });
+  if (snap.lanes && snap.lanes.length > 0) {
+    for (const lane of snap.lanes.slice(0, 8)) {
+      items.push({
+        kind: 'lane',
+        id: lane.id,
+        tool: lane.tool,
+        sessionId: lane.tip.id,
+        deepLink: lane.tip.deepLink,
+        label: sanitizeTerminalText(`${lane.name}: ${lane.tip.summary}`),
+      });
+    }
+  } else {
+    for (const ag of snap.agents.slice(0, 6)) {
+      items.push({
+        kind: 'agent',
+        id: ag.id,
+        tool: ag.tool,
+        sessionId: ag.id,
+        deepLink: ag.deepLink,
+        label: sanitizeTerminalText(ag.summary),
+      });
+    }
   }
   return items;
 }
@@ -484,19 +530,8 @@ function renderPulseLines(
     }`,
   );
   lines.push(
-    p.dim(
-      ` $/PR: ${sanitizeTerminalText(snap.telemetry.costPerPr)} (${sanitizeTerminalText(snap.telemetry.costDelta)})`,
-    ),
+    p.dim(` $/PR: ${sanitizeTerminalText(snap.telemetry.costPerPr)}`),
   );
-  if (snap.telemetry.thrashCallouts.length > 0) {
-    for (const t of snap.telemetry.thrashCallouts.slice(0, 2)) {
-      lines.push(
-        ` ${p.red('!')} ${sanitizeTerminalText(t.sessionName)}: ${sanitizeTerminalText(t.detail)}`,
-      );
-    }
-  } else {
-    lines.push(p.dim(' Thrash: none'));
-  }
 
   return lines.map((l) => padRightAnsi(l, width));
 }
@@ -505,12 +540,37 @@ function isRawSessionHash(label: string): boolean {
   return /^(?:agy|claude)-[a-f0-9]{6,}$/i.test(label.trim());
 }
 
+function wrapTwoLines(text: string, maxCols: number): [string, string] {
+  const clean = sanitizeTerminalText(text);
+  if (maxCols <= 2) return [clean.slice(0, maxCols), ''];
+  if (visibleLength(clean) <= maxCols) return [clean, ''];
+
+  const words = clean.split(' ');
+  let line1 = '';
+  let idx = 0;
+  for (; idx < words.length; idx++) {
+    const candidate = line1 ? `${line1} ${words[idx]}` : words[idx];
+    if (visibleLength(candidate) <= maxCols) {
+      line1 = candidate;
+    } else {
+      break;
+    }
+  }
+  if (!line1) {
+    line1 = clean.slice(0, maxCols);
+    return [line1, clean.slice(maxCols).trim()];
+  }
+  const rest = words.slice(idx).join(' ').trim();
+  return [line1, rest];
+}
+
 function renderMainLines(
   snap: ProjectSnapshot,
   width: number,
   p: Palette,
   hyperlinks: boolean,
   selectedIndex?: number,
+  expandedLaneId?: string,
 ): string[] {
   const lines: string[] = [];
   let rowIdx = 0;
@@ -568,56 +628,172 @@ function renderMainLines(
   }
   lines.push('');
 
-  // Active Agents
-  const activeAgentCount = snap.agents.filter((ag) => ag.active).length;
-  lines.push(sectionHeader(`ACTIVE AGENTS (${activeAgentCount})`, width, p));
-  if (snap.agents.length === 0) {
-    lines.push(p.dim(' No active agents'));
-  } else {
-    for (const ag of snap.agents.slice(0, 6)) {
-      const isSelected = selectedIndex === rowIdx;
-      rowIdx++;
-      const rawSummary = sanitizeTerminalText(ag.summary);
-      const safeSummary =
-        rawSummary && !isRawSessionHash(rawSummary)
-          ? rawSummary
-          : ag.tool === 'claude'
-            ? 'Claude session'
-            : 'Antigravity session';
-      const linkedSummary = osc8Link(ag.deepLink, safeSummary, hyperlinks);
-      const safeFile = ag.file && ag.file !== '—' ? ` (${sanitizeTerminalText(ag.file)})` : '';
-      const costTag = ag.costLabel ? ` ${sanitizeTerminalText(ag.costLabel)}` : '';
-      const ctxPlain = ag.contextPct !== undefined ? ` ctx ${ag.contextPct}%` : '';
-      const ctxColored =
-        ag.contextPct === undefined
-          ? ''
-          : ag.contextPct >= 85
-            ? p.red(ctxPlain)
-            : ag.contextPct >= 70
-              ? p.amber(ctxPlain)
-              : p.dim(ctxPlain);
-      if (!ag.active) {
-        const plainTool = ag.tool === 'claude' ? 'CLD' : 'AGY';
-        lines.push(
-          `${cursorPrefix(isSelected)}${p.dim(`[${plainTool}] Done${ctxPlain}${costTag} — `)}${p.dim(linkedSummary)}${p.dim(safeFile)}`,
+  // Parallel Lanes (Variant A: Vertical Road Lanes) when lanes exist; fallback to Active Agents
+  if (snap.lanes && snap.lanes.length > 0) {
+    const visibleLanes = snap.lanes.slice(0, 8);
+    const liveCount = visibleLanes.filter((l) => l.status === 'live').length;
+    lines.push(
+      sectionHeader(
+        `PARALLEL LANES (${visibleLanes.length} workstream${visibleLanes.length === 1 ? '' : 's'} · ${liveCount} live)`,
+        width,
+        p,
+      ),
+    );
+
+    const maxCols = width >= 112 ? 4 : width >= 82 ? 3 : width >= 54 ? 2 : 1;
+    const cols = Math.min(maxCols, visibleLanes.length);
+    const divider = ` ${p.dim('┆')} `;
+    const dividerWidth = 3;
+    const colWidth = Math.max(18, Math.floor((width - (cols - 1) * dividerWidth) / cols));
+
+    for (let rowStart = 0; rowStart < visibleLanes.length; rowStart += cols) {
+      const rowLanes = visibleLanes.slice(rowStart, rowStart + cols);
+      const colBlocks: string[][] = [];
+      let expandedInRow: NonNullable<ProjectSnapshot['lanes']>[number] | undefined;
+
+      for (let c = 0; c < rowLanes.length; c++) {
+        const lane = rowLanes[c];
+        const laneNum = rowStart + c + 1;
+        const isSelected = selectedIndex === rowIdx;
+        rowIdx++;
+        if (expandedLaneId && lane.id === expandedLaneId) {
+          expandedInRow = lane;
+        }
+
+        const statusGlyph =
+          lane.status === 'live'
+            ? p.green('●')
+            : lane.status === 'waiting'
+              ? p.amber('◐')
+              : p.cyan('○');
+        const statusText =
+          lane.status === 'live'
+            ? p.green(sanitizeTerminalText(lane.statusLabel))
+            : lane.status === 'waiting'
+              ? p.amber(sanitizeTerminalText(lane.statusLabel))
+              : p.dim(sanitizeTerminalText(lane.statusLabel));
+        const ctxPlain = lane.tip.contextPct !== undefined ? ` ctx ${lane.tip.contextPct}%` : '';
+        const ctxColored =
+          lane.tip.contextPct === undefined
+            ? ''
+            : lane.tip.contextPct >= 85
+              ? p.red(ctxPlain)
+              : lane.tip.contextPct >= 70
+                ? p.amber(ctxPlain)
+                : p.dim(ctxPlain);
+        const costPart = lane.totalCostLabel ? p.dim(` ${sanitizeTerminalText(lane.totalCostLabel)}`) : '';
+        const safeName = sanitizeTerminalText(lane.name);
+        const headerPrefix = isSelected ? p.bold(p.cyan('▸')) : ' ';
+        const line1 = `${headerPrefix}${statusGlyph} ${p.bold(`L${laneNum} · ${safeName}`)}`;
+        const line2 = `  ${statusText}${ctxColored}${costPart}`;
+
+        const rawTitle = sanitizeTerminalText(lane.tip.summary);
+        const [t1, t2] = wrapTwoLines(rawTitle, Math.max(10, colWidth - 2));
+        const linkedT1 = osc8Link(lane.tip.deepLink, t1, hyperlinks);
+        const line3 = `  ${isSelected ? p.bold(linkedT1) : linkedT1}`;
+        const line4 = t2 ? `  ${t2}` : `  ${p.dim(sanitizeTerminalText(lane.activity))}`;
+
+        const fileText =
+          lane.tip.file && lane.tip.file !== '—' ? sanitizeTerminalText(lane.tip.file) : '—';
+        const line5 = `  ${p.dim(fileText)}`;
+        const chainWord = lane.handoffCount === 1 ? 'chat' : 'handoffs';
+        const line6 = `  ${p.dim(`↳ ${lane.handoffCount} ${chainWord} · ${sanitizeTerminalText(lane.age)}`)}`;
+
+        colBlocks.push(
+          [line1, line2, line3, line4, line5, line6].map((l) => padRightAnsi(l, colWidth)),
         );
-        continue;
       }
-      const toolTag = ag.tool === 'claude' ? p.magenta('CLD') : p.cyan('AGY');
-      const safeWorkType = sanitizeTerminalText(ag.workType);
-      const wt =
-        ag.workType === 'Blocked'
-          ? p.red(safeWorkType)
-          : ag.workType === 'Reviewing' || ag.workType === 'Testing'
-            ? p.green(safeWorkType)
-            : p.amber(safeWorkType);
-      const colFlag = ag.collision ? p.red(' [COLLISION]') : '';
-      const pct = p.dim(`${Math.round(ag.progressPct)}%`);
-      const costPart = costTag ? p.dim(costTag) : '';
-      const filePart = safeFile ? p.dim(safeFile) : '';
+
+      for (let lineIdx = 0; lineIdx < 6; lineIdx++) {
+        lines.push(colBlocks.map((b) => b[lineIdx] ?? ' '.repeat(colWidth)).join(divider));
+      }
+
+      if (expandedInRow) {
+        lines.push(
+          p.cyan(`  ↳ Trail (${sanitizeTerminalText(expandedInRow.name)} · ${expandedInRow.handoffCount} chats):`),
+        );
+        const trailItems = expandedInRow.trail.slice(-6);
+        for (let ti = 0; ti < trailItems.length; ti++) {
+          const item = trailItems[ti];
+          const isTip = ti === trailItems.length - 1;
+          const bullet = isTip ? p.green('●') : p.dim('✓');
+          const cost = item.costLabel ? p.dim(` (${sanitizeTerminalText(item.costLabel)})`) : '';
+          const age = p.dim(` · ${sanitizeTerminalText(item.age)}`);
+          const title = sanitizeTerminalText(item.title);
+          lines.push(`    ${bullet} ${isTip ? p.bold(title) : p.dim(title)}${cost}${age}`);
+        }
+      }
+
+      if (rowStart + cols < visibleLanes.length) {
+        lines.push(p.dim('─'.repeat(Math.max(10, width))));
+      }
+    }
+
+    if (snap.standaloneAgents && snap.standaloneAgents.length > 0) {
+      const chips = snap.standaloneAgents.slice(0, 3).map((ag) => {
+        const title = sanitizeTerminalText(ag.summary).slice(0, 26);
+        const cost = ag.costLabel ? ` (${sanitizeTerminalText(ag.costLabel)})` : '';
+        return `${title}${cost}`;
+      });
+      const extra =
+        snap.standaloneAgents.length > 3 ? ` · +${snap.standaloneAgents.length - 3}` : '';
+      lines.push('');
       lines.push(
-        `${cursorPrefix(isSelected)}[${toolTag}] ${wt} ${pct}${ctxColored}${costPart}${colFlag} — ${p.bold(linkedSummary)}${filePart}`,
+        p.dim(` Standalone (${snap.standaloneAgents.length}): ${chips.join(' · ')}${extra}`),
       );
+    }
+  } else {
+    // Active Agents fallback
+    const activeAgentCount = snap.agents.filter((ag) => ag.active).length;
+    lines.push(sectionHeader(`ACTIVE AGENTS (${activeAgentCount})`, width, p));
+    if (snap.agents.length === 0) {
+      lines.push(p.dim(' No active agents'));
+    } else {
+      for (const ag of snap.agents.slice(0, 6)) {
+        const isSelected = selectedIndex === rowIdx;
+        rowIdx++;
+        const rawSummary = sanitizeTerminalText(ag.summary);
+        const safeSummary =
+          rawSummary && !isRawSessionHash(rawSummary)
+            ? rawSummary
+            : ag.tool === 'claude'
+              ? 'Claude session'
+              : 'Antigravity session';
+        const linkedSummary = osc8Link(ag.deepLink, safeSummary, hyperlinks);
+        const safeFile = ag.file && ag.file !== '—' ? ` (${sanitizeTerminalText(ag.file)})` : '';
+        const costTag = ag.costLabel ? ` ${sanitizeTerminalText(ag.costLabel)}` : '';
+        const ctxPlain = ag.contextPct !== undefined ? ` ctx ${ag.contextPct}%` : '';
+        const ctxColored =
+          ag.contextPct === undefined
+            ? ''
+            : ag.contextPct >= 85
+              ? p.red(ctxPlain)
+              : ag.contextPct >= 70
+                ? p.amber(ctxPlain)
+                : p.dim(ctxPlain);
+        if (!ag.active) {
+          const plainTool = ag.tool === 'claude' ? 'CLD' : 'AGY';
+          lines.push(
+            `${cursorPrefix(isSelected)}${p.dim(`[${plainTool}] Done${ctxPlain}${costTag} — `)}${p.dim(linkedSummary)}${p.dim(safeFile)}`,
+          );
+          continue;
+        }
+        const toolTag = ag.tool === 'claude' ? p.magenta('CLD') : p.cyan('AGY');
+        const safeWorkType = sanitizeTerminalText(ag.workType);
+        const wt =
+          ag.workType === 'Blocked'
+            ? p.red(safeWorkType)
+            : ag.workType === 'Reviewing' || ag.workType === 'Testing'
+              ? p.green(safeWorkType)
+              : p.amber(safeWorkType);
+        const colFlag = ag.collision ? p.red(' [COLLISION]') : '';
+        const pct = p.dim(`${Math.round(ag.progressPct)}%`);
+        const costPart = costTag ? p.dim(costTag) : '';
+        const filePart = safeFile ? p.dim(safeFile) : '';
+        lines.push(
+          `${cursorPrefix(isSelected)}[${toolTag}] ${wt} ${pct}${ctxColored}${costPart}${colFlag} — ${p.bold(linkedSummary)}${filePart}`,
+        );
+      }
     }
   }
   lines.push('');
@@ -747,7 +923,14 @@ export function renderCockpit(rawSnapshot: ProjectSnapshot, opts: TuiRenderOptio
     const leftWidth = Math.min(40, Math.max(32, Math.floor(width * 0.32)));
     const rightWidth = width - leftWidth - 3; // " │ "
     const leftLines = renderPulseLines(snapshot, leftWidth, p, showWorkflow, compactCapacity);
-    const rightLines = renderMainLines(snapshot, rightWidth, p, hyperlinks, opts.selectedIndex);
+    const rightLines = renderMainLines(
+      snapshot,
+      rightWidth,
+      p,
+      hyperlinks,
+      opts.selectedIndex,
+      opts.expandedLaneId,
+    );
     const totalRows = Math.max(leftLines.length, rightLines.length);
     const sep = p.dim(' │ ');
     bodyLines = [];
@@ -758,15 +941,23 @@ export function renderCockpit(rawSnapshot: ProjectSnapshot, opts: TuiRenderOptio
     }
   } else {
     const pulse = renderPulseLines(snapshot, width, p, showWorkflow, compactCapacity);
-    const main = renderMainLines(snapshot, width, p, hyperlinks, opts.selectedIndex);
+    const main = renderMainLines(
+      snapshot,
+      width,
+      p,
+      hyperlinks,
+      opts.selectedIndex,
+      opts.expandedLaneId,
+    );
     bodyLines = [...pulse, '', ...main];
   }
 
   // Footer
   const footerSep = p.dim('─'.repeat(width));
   const wfKey = snapshot.progress.workflowProgress ? `  ${p.bold('[w]')} side` : '';
+  const laneKey = snapshot.lanes && snapshot.lanes.length > 0 ? `  ${p.bold('[l]')} trail` : '';
   const footerText = truncateAnsi(
-    ` ${p.bold('[↑/↓]')} select  ${p.bold('[↵]')} open  ${p.bold('[d]')} dismiss  ${p.bold('[u]')} restore  ${p.bold('[h]')} harness  ${p.bold('[f]')} feature${wfKey}  ${p.bold('[p]')} proj  ${p.bold('[o]')} web  ${p.bold('[r]')} refresh  ${p.bold('[q]')} quit`,
+    ` ${p.bold('[↑/↓/←/→]')} select  ${p.bold('[↵]')} open  ${p.bold('[d]')} dismiss${laneKey}  ${p.bold('[u]')} restore  ${p.bold('[h]')} harness  ${p.bold('[f]')} feature${wfKey}  ${p.bold('[p]')} proj  ${p.bold('[o]')} web  ${p.bold('[r]')} refresh  ${p.bold('[q]')} quit`,
     width,
   );
 
