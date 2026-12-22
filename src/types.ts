@@ -267,6 +267,35 @@ export interface RawSession {
   deepLink?: string;
 }
 
+export type LaneStatus = 'live' | 'waiting' | 'idle';
+
+export interface LaneTrailItem {
+  id: string;
+  title: string;
+  updatedAt: string;
+  age: string;
+  active: boolean;
+  costLabel?: string;
+}
+
+export interface WorkstreamLane {
+  id: string;
+  name: string;
+  branch?: string;
+  worktreePath?: string;
+  tool: ToolKind;
+  status: LaneStatus;
+  statusLabel: string;
+  tip: AgentTask;
+  activity: string;
+  handoffCount: number;
+  trail: LaneTrailItem[];
+  totalCostUsd: number;
+  totalCostLabel: string;
+  updatedAt: string;
+  age: string;
+}
+
 export interface ProjectSnapshot {
   project: string;
   repoPath: string;
@@ -278,6 +307,8 @@ export interface ProjectSnapshot {
   prsOpen: PrItem[];
   prsMerged: MergedPrItem[];
   agents: AgentTask[];
+  lanes?: WorkstreamLane[];
+  standaloneAgents?: AgentTask[];
   alerts: AlertItem[];
   moves: ExecutiveMove[];
   progress: ProjectProgress;

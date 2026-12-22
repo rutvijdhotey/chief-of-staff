@@ -15,14 +15,25 @@ export function extractTicket(text: string): string | undefined {
 export function isQuestionText(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (trimmed.endsWith('?')) return true;
   const lines = trimmed
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
   const lastLine = lines[lines.length - 1] ?? '';
-  if (lastLine.endsWith('?')) return true;
-  return /\b(should we|would you like|do you want|please confirm|approve|which option)\b/i.test(
+  if (!lastLine) return false;
+
+  // Reject markdown headings / bold section labels (e.g., "**What's in driftbook-brand?**")
+  if (/^(?:#{1,6}\s|\*\*[^*]+\*\*:?$)/.test(lastLine)) return false;
+
+  if (lastLine.endsWith('?')) {
+    // Reject rhetorical inline heading questions followed by bullets/details on the same line
+    if (/\*\*[^*]+\?\*\*/.test(lastLine) && !/\?\s*$/.test(lastLine.replace(/\*\*[^*]+\*\*/g, ''))) {
+      return false;
+    }
+    return true;
+  }
+
+  return /\b(should (?:i|we)|would you like|do you want(?: me to)?|please confirm|which option|ready to proceed|want me to)\b/i.test(
     lastLine,
   );
 }

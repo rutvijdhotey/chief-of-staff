@@ -1,6 +1,6 @@
 # 02: Harness-agnostic Workstream Lanes engine & NEEDS ME cleanup
 
-**Design:** [2026-12-22-parallel-lanes-and-triage-design.md](../../specs/2026-12-22-parallel-lanes-and-triage-design.md) · **D-rows:** D18 · **Status:** To do
+**Design:** [2026-12-22-parallel-lanes-and-triage-design.md](../../specs/2026-12-22-parallel-lanes-and-triage-design.md) · **D-rows:** D18 · **Status:** Done
 **Blocked by:** 01
 **Needs Rutvij:** No
 

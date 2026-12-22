@@ -431,11 +431,12 @@ export function buildAgentTasks(
   collidingSessionIds?: Set<string>,
   overrides?: PricingOverrides,
   sessionContextWindows?: Record<string, number>,
+  limit = 12,
 ): AgentTask[] {
   const ordered = [...sessions].sort(
     (a, b) => Number(b.active) - Number(a.active) || b.updatedAt.localeCompare(a.updatedAt),
   );
-  return ordered.slice(0, 12).map((s) => {
+  return ordered.slice(0, limit).map((s) => {
     const activeFile = s.editedFiles[s.editedFiles.length - 1] ?? '—';
     const collision = collidingSessionIds
       ? collidingSessionIds.has(s.id)

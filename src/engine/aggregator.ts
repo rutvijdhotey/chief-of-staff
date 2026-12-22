@@ -29,6 +29,7 @@ import {
   detectCollisions,
   detectStaleWork,
 } from './rework.js';
+import { buildWorkstreamLanes } from './lanes.js';
 import { computeNextMoves, DedupEngine } from './dedup.js';
 import {
   MAX_REGISTERED_PROJECTS,
@@ -258,13 +259,23 @@ export class CosAggregator {
       rolling,
     });
     const telemetry = computeEfficiency(sessions, prData.merged.length, new Date(nowMs), pricingOverrides);
-    const agents = buildAgentTasks(
+    const allAgents = buildAgentTasks(
       sessions,
       collidingFiles,
       collidingSessionIds,
       pricingOverrides,
       capturedLimits?.sessionContextWindows,
+      sessions.length,
     );
+    const agents = allAgents.slice(0, 12);
+
+    const initialLanes = buildWorkstreamLanes({
+      sessions,
+      agents: allAgents,
+      worktrees,
+      defaultBranch: gitState.branch,
+      nowMs,
+    });
 
     const scopedHooks = this.hookEvents.filter(
       (ev) => !ev.repoPath || resolve(ev.repoPath) === target,
@@ -275,7 +286,22 @@ export class CosAggregator {
       sessions,
       mergedPrs: prData.merged,
       hookEvents: scopedHooks,
+      nowMs,
+      supersededSessionIds: initialLanes.supersededSessionIds,
     });
+
+    const waitingSessionIds = new Set(needsMe.map((nm) => nm.sessionId));
+    const { lanes, standaloneAgents } =
+      waitingSessionIds.size > 0
+        ? buildWorkstreamLanes({
+            sessions,
+            agents: allAgents,
+            worktrees,
+            defaultBranch: gitState.branch,
+            waitingSessionIds,
+            nowMs,
+          })
+        : initialLanes;
 
     const moves = computeNextMoves({
       needsMe,
@@ -294,6 +320,8 @@ export class CosAggregator {
       prsOpen: prData.open,
       prsMerged: prData.merged,
       agents,
+      lanes,
+      standaloneAgents,
       alerts,
       moves,
       progress,
