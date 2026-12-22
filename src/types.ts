@@ -230,6 +230,12 @@ export interface HookEvent {
   command?: string;
 }
 
+export interface GitWorktreeInfo {
+  path: string;
+  branch: string;
+  isMain: boolean;
+}
+
 export interface RawSession {
   id: string;
   name: string;
@@ -246,6 +252,12 @@ export interface RawSession {
   recentUserAnswers?: string[];
   ticket?: string;
   summary?: string;
+  customTitle?: string;
+  branch?: string;
+  worktreePath?: string;
+  handoffGroupKey?: string;
+  parentSessionId?: string;
+  lastActivity?: string;
   workType?: WorkType;
   progressPct?: number;
   log: string[];

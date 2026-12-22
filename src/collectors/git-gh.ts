@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { CiStatus, MergedPrItem, PrItem } from '../types.js';
+import type { CiStatus, GitWorktreeInfo, MergedPrItem, PrItem } from '../types.js';
 import type { GhMilestone } from './tracker.js';
 
 const execFileAsync = promisify(execFile);
@@ -87,6 +87,55 @@ export async function collectGitState(
   }
 
   return { branch, dirtyFiles, lastCommitIso, recentChurnFiles };
+}
+
+export function parseGitWorktreePorcelain(
+  stdout: string,
+  mainRepoPath: string,
+): GitWorktreeInfo[] {
+  const normMain = mainRepoPath.replace(/[/\\]+$/, '');
+  const blocks = stdout.trim().split(/\n\s*\n/);
+  const out: GitWorktreeInfo[] = [];
+
+  for (const block of blocks) {
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    let wtPath = '';
+    let branch = '';
+    let bare = false;
+    for (const line of lines) {
+      if (line.startsWith('worktree ')) {
+        wtPath = line.slice('worktree '.length).trim().replace(/[/\\]+$/, '');
+      } else if (line.startsWith('branch ')) {
+        const ref = line.slice('branch '.length).trim();
+        branch = ref.replace(/^refs\/heads\//, '');
+      } else if (line === 'detached') {
+        if (!branch) branch = 'detached';
+      } else if (line === 'bare') {
+        bare = true;
+      }
+    }
+    if (!wtPath || bare) continue;
+    const isMain = wtPath === normMain || out.length === 0 && !wtPath.includes('/.claude/worktrees/');
+    out.push({
+      path: wtPath,
+      branch: branch || 'unknown',
+      isMain,
+    });
+  }
+
+  return out;
+}
+
+export async function collectGitWorktrees(
+  repoPath: string,
+  execFn: ExecFn = defaultExec,
+): Promise<GitWorktreeInfo[]> {
+  try {
+    const res = await execFn('git', ['worktree', 'list', '--porcelain'], { cwd: repoPath });
+    return parseGitWorktreePorcelain(res.stdout, repoPath);
+  } catch {
+    return [];
+  }
 }
 
 function summarizeCi(checks: unknown): { ci: CiStatus; ciText: string } {

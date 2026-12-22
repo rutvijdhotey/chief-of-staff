@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import chokidar from 'chokidar';
@@ -9,6 +9,7 @@ import { collectAntigravitySessions } from '../collectors/antigravity.js';
 import {
   collectGhMilestones,
   collectGitState,
+  collectGitWorktrees,
   collectPrs24h,
   fetchPrCiStatus,
   mergePullRequest,
@@ -185,8 +186,12 @@ export class CosAggregator {
   async getSnapshot(repoPath?: string): Promise<ProjectSnapshot> {
     const target = normalizeInitialProjectPath(repoPath ?? this.projects[0] ?? process.cwd());
 
+    const worktrees = await collectGitWorktrees(target);
     const [claudeSessions, agySessions, gitState, prData, ghMilestones] = await Promise.all([
-      collectClaudeSessions(target),
+      collectClaudeSessions(target, {
+        claudeProjectsRoot: this.claudeProjectsRoot,
+        worktrees,
+      }),
       collectAntigravitySessions(target),
       collectGitState(target),
       collectPrs24h(target),
@@ -371,13 +376,23 @@ export class CosAggregator {
     const target = resolve(repoPath);
     const watchPaths: string[] = [];
 
-    const claudeDir = join(
-      homedir(),
-      '.claude',
-      'projects',
-      encodeClaudeProjectPath(target),
-    );
+    const claudeRoot = this.claudeProjectsRoot ?? join(homedir(), '.claude', 'projects');
+    const encodedMain = encodeClaudeProjectPath(target);
+    const claudeDir = join(claudeRoot, encodedMain);
     if (existsSync(claudeDir)) watchPaths.push(claudeDir);
+
+    const wtPrefix = `${encodedMain}--claude-worktrees-`;
+    if (existsSync(claudeRoot)) {
+      try {
+        for (const entry of readdirSync(claudeRoot)) {
+          if (entry.startsWith(wtPrefix)) {
+            watchPaths.push(join(claudeRoot, entry));
+          }
+        }
+      } catch {
+        // ignore unreadable projects root
+      }
+    }
 
     const docsDir = join(target, 'docs');
     if (existsSync(docsDir)) watchPaths.push(docsDir);

@@ -31,6 +31,18 @@ export function isEditTool(toolName: string): boolean {
   return /edit|write|replace/i.test(toolName);
 }
 
+const BOILERPLATE_BRIEF_RE =
+  /^(?:linked sessions now\b|top\s*=\s*local_[a-f0-9-]+|parent\s*=\s*local_[a-f0-9-]+|---+|\*{3,}|\/[a-z0-9_-]+(?:\s|$))/i;
+
+export function extractHandoffGroupKey(text: string): string | undefined {
+  const raw = String(text ?? '');
+  const topMatch = raw.match(/\btop\s*=\s*(local_[a-zA-Z0-9_-]+|[a-f0-9]{8,}(?:-[a-f0-9]+)*)/i);
+  if (topMatch?.[1]) {
+    return `handoff:${topMatch[1].toLowerCase()}`;
+  }
+  return undefined;
+}
+
 export function cleanChatBrief(text: string, maxLen = 100): string {
   const withoutTags = String(text ?? '')
     .replace(/<[^>]+>/g, ' ')
@@ -39,7 +51,8 @@ export function cleanChatBrief(text: string, maxLen = 100): string {
     .split('\n')
     .map((l) => l.trim().replace(/^[#*\-\s]+/, '').replace(/\s+/g, ' ').trim())
     .filter((l) => l.length > 0);
-  const meaningful = lines.find((l) => !/^\/[a-z0-9_-]+$/i.test(l)) ?? lines[0] ?? '';
+  const meaningful = lines.find((l) => !BOILERPLATE_BRIEF_RE.test(l));
+  if (!meaningful) return '';
   return meaningful.slice(0, maxLen).trim();
 }
 
