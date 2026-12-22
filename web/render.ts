@@ -79,6 +79,29 @@ export function renderCockpitHtml(
         matchesFeature(ag.ticket) ||
         matchesFeature(ag.file)),
   );
+  const filteredLanes = (snap.lanes ?? []).filter(
+    (lane) =>
+      (harness === 'all' || lane.tool === harness) &&
+      (!feature ||
+        matchesFeature(lane.name) ||
+        matchesFeature(lane.branch ?? '') ||
+        matchesFeature(lane.tip.summary) ||
+        matchesFeature(lane.tip.ticket) ||
+        matchesFeature(lane.tip.file)) &&
+      (!q ||
+        lane.name.toLowerCase().includes(q) ||
+        (lane.branch ?? '').toLowerCase().includes(q) ||
+        lane.tip.summary.toLowerCase().includes(q) ||
+        lane.activity.toLowerCase().includes(q)),
+  );
+  const filteredStandalone = (snap.standaloneAgents ?? []).filter(
+    (ag) =>
+      (harness === 'all' || ag.tool === harness) &&
+      (!feature ||
+        matchesFeature(ag.summary) ||
+        matchesFeature(ag.ticket) ||
+        matchesFeature(ag.file)),
+  );
   const filteredAlerts = feature
     ? snap.alerts.filter((a) => matchesFeature(`${a.title} ${a.detail} ${a.id}`))
     : snap.alerts;
@@ -249,17 +272,9 @@ export function renderCockpitHtml(
       </details>`;
   })();
 
-  const thrashHtml = snap.telemetry.thrashCallouts.length
-    ? snap.telemetry.thrashCallouts
-        .map(
-          (t) => `
-          <div class="thrash-card">
-            <strong>${escapeHtml(t.sessionName)}</strong><br/>
-            <span class="muted">${escapeHtml(t.detail)}</span>
-          </div>`,
-        )
-        .join('')
-    : '<div class="dim" style="font-size:11.5px;">No thrash loops in 24h</div>';
+  const burnSummaryHtml = `
+    <div class="mono" style="font-size:12px;margin-bottom:4px;">24h ${escapeHtml(snap.telemetry.spend24h)} · ${escapeHtml(snap.telemetry.costPerPr)}/PR</div>
+    <div class="mono dim" style="font-size:11px;">${snap.telemetry.efficiencyPct}% eff · ${snap.telemetry.reworkPct}% rework</div>`;
 
   const shippedHtml = snap.prsMerged.length
     ? snap.prsMerged
@@ -522,6 +537,90 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
         .join('')
     : '<tr><td colspan="5" class="dim">No active agent sessions detected</td></tr>';
 
+  const lanesLiveCount = filteredLanes.filter((l) => l.status === 'live').length;
+  const lanesSectionHtml =
+    filteredLanes.length > 0
+      ? `
+        <div>
+          <div class="section-head">
+            <div class="section-title">Parallel Lanes (${filteredLanes.length} workstream${filteredLanes.length === 1 ? '' : 's'} · ${lanesLiveCount} live)</div>
+            <span class="dim" style="font-size:11px;">Nested handoffs collapsed to active tip</span>
+          </div>
+          <div class="road-grid" style="--lane-cols:${Math.min(4, filteredLanes.length)};">
+            ${filteredLanes
+              .slice(0, 8)
+              .map((lane, idx) => {
+                const ctx = agentContextCell(lane.tip);
+                const statusCls =
+                  lane.status === 'live'
+                    ? 'active-lane'
+                    : lane.status === 'waiting'
+                      ? 'waiting-lane'
+                      : '';
+                const badgeCls =
+                  lane.status === 'live'
+                    ? 'badge-green'
+                    : lane.status === 'waiting'
+                      ? 'badge-amber'
+                      : 'badge-neutral';
+                const dotCls =
+                  lane.status === 'live'
+                    ? 'pulse-green'
+                    : lane.status === 'waiting'
+                      ? 'pulse-amber'
+                      : 'pulse-dim';
+                const trailRows = lane.trail
+                  .map((t, ti) => {
+                    const isTip = ti === lane.trail.length - 1;
+                    const cost = t.costLabel ? ` <span class="mono dim">${escapeHtml(t.costLabel)}</span>` : '';
+                    return `<div class="lane-trail-row">${isTip ? '<strong style="color:var(--text);">● ' + escapeHtml(t.title) + '</strong>' : '✓ ' + escapeHtml(t.title)}${cost}</div>`;
+                  })
+                  .join('');
+                const trailHtml =
+                  lane.handoffCount > 1
+                    ? `<details class="lane-trail"><summary>↳ ${lane.handoffCount} handoffs · ${escapeHtml(lane.age)}</summary><div class="lane-trail-list">${trailRows}</div></details>`
+                    : `<span class="mono dim" style="font-size:10.5px;">↳ 1 chat · ${escapeHtml(lane.age)}</span>`;
+                return `
+                  <div class="road-lane ${statusCls}">
+                    <div class="lane-head">
+                      <span class="mono dim" style="font-size:10.5px;">LANE ${idx + 1}</span>
+                      <span class="badge ${badgeCls}"><span class="pulse-dot ${dotCls}"></span>${escapeHtml(lane.statusLabel)}</span>
+                    </div>
+                    <div class="lane-branch-row">
+                      ${toolBadge(lane.tool)}
+                      <span class="lane-branch mono" title="${escapeHtml(lane.branch ?? lane.name)}">${escapeHtml(lane.branch ?? lane.name)}</span>
+                    </div>
+                    <div class="lane-title">
+                      ${escapeHtml(lane.tip.summary)}
+                      ${lane.tip.deepLink ? `<a class="btn btn-xs" style="margin-left:4px;" href="${safeHref(lane.tip.deepLink)}">Chat ↗</a>` : ''}
+                    </div>
+                    <div class="lane-activity">${escapeHtml(lane.activity)}</div>
+                    <div class="dim mono" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(lane.tip.file)}</div>
+                    <div class="lane-meta">
+                      ${trailHtml}
+                      <span class="mono ${ctx.cls}" title="${escapeHtml(ctx.tooltip)}">${ctx.text !== '—' ? escapeHtml(ctx.text) + ' · ' : ''}${escapeHtml(lane.totalCostLabel)}</span>
+                    </div>
+                  </div>`;
+              })
+              .join('')}
+          </div>
+          ${
+            filteredStandalone.length > 0
+              ? `<div class="standalone-strip">
+                  <span class="mono dim" style="font-size:10.5px;">STANDALONE (${filteredStandalone.length}):</span>
+                  ${filteredStandalone
+                    .slice(0, 6)
+                    .map(
+                      (ag) =>
+                        `<span class="standalone-chip">${escapeHtml(ag.summary)} <span class="mono dim">${escapeHtml(ag.costLabel ?? '')}</span></span>`,
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
+        </div>`
+      : '';
+
   const selectedBrief = selected
     ? selected.sessionSummary ||
       (selected.tool === 'claude' ? 'Claude chat' : 'Antigravity chat')
@@ -605,9 +704,8 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
         </div>
         ${renderCapacityCard(snap.capacity)}
         <div>
-          <div class="section-title" style="margin-bottom:6px;">Thrash &amp; Burn</div>
-          <div class="mono" style="font-size:12px;margin-bottom:6px;">24h ${escapeHtml(snap.telemetry.spend24h)} · ${escapeHtml(snap.telemetry.costPerPr)}/PR · ${snap.telemetry.efficiencyPct}% eff</div>
-          ${thrashHtml}
+          <div class="section-title" style="margin-bottom:6px;">Burn &amp; Rework</div>
+          ${burnSummaryHtml}
         </div>
         <div>
           <div class="section-title" style="margin-bottom:6px;color:var(--green);">Shipped 24h (${snap.prsMerged.length})</div>
@@ -632,22 +730,34 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
           ${auditTrayHtml}
         </div>
 
-        <div class="vc-split">
-          <div>
-            <div class="section-title" style="margin-bottom:6px;">Open PRs (24h)</div>
-            <table class="vc-table">
-              <thead><tr><th>PR</th><th>Summary</th><th>CI</th><th></th></tr></thead>
-              <tbody>${openPrRows}</tbody>
-            </table>
-          </div>
-          <div>
-            <div class="section-title" style="margin-bottom:6px;">Active Agents (${activeAgentCount})</div>
-            <table class="vc-table">
-              <thead><tr><th>Agent</th><th>Task</th><th style="text-align:right;">Ctx</th><th style="text-align:right;">Cost</th><th>Progress</th></tr></thead>
-              <tbody>${agentRows}</tbody>
-            </table>
-          </div>
-        </div>
+        ${lanesSectionHtml}
+
+        ${
+          filteredLanes.length > 0
+            ? `<div>
+                <div class="section-title" style="margin-bottom:6px;">Open PRs (24h)</div>
+                <table class="vc-table">
+                  <thead><tr><th>PR</th><th>Summary</th><th>CI</th><th></th></tr></thead>
+                  <tbody>${openPrRows}</tbody>
+                </table>
+              </div>`
+            : `<div class="vc-split">
+                <div>
+                  <div class="section-title" style="margin-bottom:6px;">Open PRs (24h)</div>
+                  <table class="vc-table">
+                    <thead><tr><th>PR</th><th>Summary</th><th>CI</th><th></th></tr></thead>
+                    <tbody>${openPrRows}</tbody>
+                  </table>
+                </div>
+                <div>
+                  <div class="section-title" style="margin-bottom:6px;">Active Agents (${activeAgentCount})</div>
+                  <table class="vc-table">
+                    <thead><tr><th>Agent</th><th>Task</th><th style="text-align:right;">Ctx</th><th style="text-align:right;">Cost</th><th>Progress</th></tr></thead>
+                    <tbody>${agentRows}</tbody>
+                  </table>
+                </div>
+              </div>`
+        }
       </main>
     </div>
 

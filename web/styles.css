@@ -286,6 +286,143 @@ a:hover { text-decoration: underline; }
   font-size: 11px;
 }
 
+/* Variant A: Parallel Road Lanes (D18) */
+.road-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--lane-cols, 4), minmax(0, 1fr));
+  background: #0f1218;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.road-lane {
+  padding: 12px 13px 14px;
+  border-right: 2px dashed #2b3346;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.road-lane:nth-child(4n),
+.road-lane:last-child { border-right: none; }
+.road-lane.active-lane {
+  background: linear-gradient(180deg, rgba(61, 214, 140, 0.06) 0%, rgba(15, 18, 24, 0) 45%);
+}
+.road-lane.waiting-lane {
+  background: linear-gradient(180deg, rgba(245, 185, 66, 0.06) 0%, rgba(15, 18, 24, 0) 45%);
+}
+.lane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lane-branch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.lane-branch {
+  font-size: 10.5px;
+  color: var(--text-2);
+  background: var(--surface-2);
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.lane-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.lane-activity {
+  font-size: 11.5px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+}
+.lane-meta {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.pulse-green { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.pulse-amber { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+.pulse-dim { background: var(--text-3); }
+.lane-trail summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  user-select: none;
+}
+.lane-trail summary:hover { color: var(--text-2); }
+.lane-trail-list {
+  margin-top: 5px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.standalone-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 7px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11.5px;
+}
+.standalone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 11px;
+}
+@media (max-width: 1100px) {
+  .road-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .road-lane:nth-child(2n) { border-right: none; }
+}
+@media (max-width: 680px) {
+  .road-grid { grid-template-columns: 1fr; }
+  .road-lane { border-right: none; }
+}
+
 details.plan-details {
   margin-bottom: 8px;
 }
