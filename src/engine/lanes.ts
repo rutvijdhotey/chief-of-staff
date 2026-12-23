@@ -153,6 +153,8 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
   for (const s of input.sessions) {
     const normWt = s.worktreePath?.replace(/[/\\]+$/, '');
     const hKey = effectiveHandoffKey.get(s.id);
+    const isActiveStandalone =
+      waitingIds.has(s.id) || (!stoppedIds.has(s.id) && s.active);
     let key: string | null = null;
     if (hKey) {
       key = handoffToAnchor.get(hKey) ?? hKey;
@@ -160,6 +162,10 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
       key = `wt:${normWt}`;
     } else if (!isDefaultBranch(s.branch, baseBranches)) {
       key = `branch:${s.branch}`;
+    } else if (isActiveStandalone) {
+      // Live or waiting parallel chats on the base branch each get their own lane,
+      // and auto-resolve into standaloneAgents once they finish.
+      key = `session:${s.id}`;
     }
 
     if (!key) {
