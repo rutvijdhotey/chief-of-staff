@@ -160,14 +160,24 @@ describe('git-gh collector', () => {
     });
   });
 
-  it('collects locally merged branches and degrades cleanly on git error', async () => {
+  it('collects locally merged branches across defaultBranch and HEAD (excluding current branch itself) and degrades cleanly on git error', async () => {
     const calls: string[][] = [];
-    const branches = await collectMergedBranches('/repo', 'v2', async (_cmd, args) => {
-      calls.push(args);
-      return { stdout: 'v2\nfeat/done-one\nfix/done-two\n', stderr: '' };
-    });
-    expect(calls[0]).toEqual(['branch', '--merged', 'v2', '--format=%(refname:short)']);
-    expect(branches).toEqual(['v2', 'feat/done-one', 'fix/done-two']);
+    const branches = await collectMergedBranches(
+      '/repo',
+      ['main', 'v2'],
+      async (_cmd, args) => {
+        calls.push(args);
+        if (args.includes('main')) {
+          return { stdout: 'main\nfix/old-one\n', stderr: '' };
+        }
+        return { stdout: 'v2\nfeat/done-one\nfix/done-two\n', stderr: '' };
+      },
+    );
+    expect(calls).toEqual([
+      ['branch', '--merged', 'main', '--format=%(refname:short)'],
+      ['branch', '--merged', 'v2', '--format=%(refname:short)'],
+    ]);
+    expect(branches).toEqual(['fix/old-one', 'feat/done-one', 'fix/done-two']);
 
     const degraded = await collectMergedBranches('/not-a-repo', undefined, async () => {
       throw new Error('not a git repo');

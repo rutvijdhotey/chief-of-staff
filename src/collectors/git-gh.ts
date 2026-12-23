@@ -156,23 +156,36 @@ export async function collectGitWorktrees(
 
 export async function collectMergedBranches(
   repoPath: string,
-  defaultBranch?: string,
+  baseRefs?: string | string[],
   execFn: ExecFn = defaultExec,
 ): Promise<string[]> {
-  try {
-    const baseRef = defaultBranch?.trim() || 'HEAD';
-    const res = await execFn(
-      'git',
-      ['branch', '--merged', baseRef, '--format=%(refname:short)'],
-      { cwd: repoPath },
-    );
-    return res.stdout
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-  } catch {
-    return [];
+  const rawRefs = Array.isArray(baseRefs) ? baseRefs : baseRefs ? [baseRefs] : [];
+  const refs = Array.from(
+    new Set(rawRefs.map((r) => r.trim()).filter((r) => r && r.toLowerCase() !== 'unknown')),
+  );
+  if (refs.length === 0) refs.push('HEAD');
+
+  const merged = new Set<string>();
+  const refSetLower = new Set(refs.map((r) => r.toLowerCase()));
+
+  for (const baseRef of refs) {
+    try {
+      const res = await execFn(
+        'git',
+        ['branch', '--merged', baseRef, '--format=%(refname:short)'],
+        { cwd: repoPath },
+      );
+      for (const line of res.stdout.split('\n')) {
+        const b = line.trim();
+        if (!b || refSetLower.has(b.toLowerCase())) continue;
+        merged.add(b);
+      }
+    } catch {
+      // Ignore missing/unborn ref and try remaining base refs
+    }
   }
+
+  return Array.from(merged);
 }
 
 function summarizeCi(checks: unknown): { ci: CiStatus; ciText: string } {

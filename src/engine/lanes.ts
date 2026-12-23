@@ -16,21 +16,35 @@ const LANE_24H_MS = 24 * 60 * 60 * 1000;
 const MERGE_REUSE_GRACE_MS = 60 * 1000;
 const DEFAULT_BRANCH_NAMES = new Set(['main', 'master', 'unknown', 'head', 'detached']);
 
-function isDefaultBranch(branch: string | undefined, repoDefaultBranch?: string): boolean {
+function buildBaseBranches(defaultBranch: string | undefined, worktrees: GitWorktreeInfo[]): Set<string> {
+  const base = new Set(DEFAULT_BRANCH_NAMES);
+  if (defaultBranch?.trim()) {
+    base.add(defaultBranch.trim().toLowerCase());
+  }
+  const mainWt = worktrees.find((w) => w.isMain);
+  const mainBranch = mainWt?.branch?.trim();
+  // Treat a non-slash integration branch checked out in the main worktree (e.g. `v2`, `develop`, `trunk`)
+  // as a base branch so one-off chats on it stay standalone instead of collapsing into a giant fake lane.
+  if (mainBranch && !mainBranch.includes('/')) {
+    base.add(mainBranch.toLowerCase());
+  }
+  return base;
+}
+
+function isDefaultBranch(branch: string | undefined, baseBranches: Set<string>): boolean {
   if (!branch) return true;
   const lower = branch.trim().toLowerCase();
-  if (!lower || DEFAULT_BRANCH_NAMES.has(lower)) return true;
-  if (repoDefaultBranch && lower === repoDefaultBranch.trim().toLowerCase()) return true;
+  if (!lower || baseBranches.has(lower)) return true;
   return false;
 }
 
 function deriveLaneName(opts: {
   branch?: string;
   worktreePath?: string;
-  defaultBranch?: string;
+  baseBranches: Set<string>;
   fallbackTitle: string;
 }): string {
-  if (opts.branch && !isDefaultBranch(opts.branch, opts.defaultBranch)) {
+  if (opts.branch && !isDefaultBranch(opts.branch, opts.baseBranches)) {
     const stripped = opts.branch
       .replace(/^(?:feat|fix|chore|docs|build|claude|codex|agy|overnight)\//i, '')
       .trim();
@@ -68,19 +82,20 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
   const activeWorktreePaths = new Set(
     input.worktrees.filter((w) => !w.isMain).map((w) => w.path.replace(/[/\\]+$/, '')),
   );
+  const baseBranches = buildBaseBranches(input.defaultBranch, input.worktrees);
   const waitingIds = input.waitingSessionIds ?? new Set<string>();
   const stoppedIds = input.stoppedSessionIds ?? new Set<string>();
 
   const locallyMergedBranches = new Set<string>();
   for (const b of input.mergedBranches ?? []) {
-    if (!isDefaultBranch(b, input.defaultBranch)) {
+    if (!isDefaultBranch(b, baseBranches)) {
       locallyMergedBranches.add(b.trim().toLowerCase());
     }
   }
 
   const mergedPrLatestMsByBranch = new Map<string, number>();
   for (const pr of input.mergedPrs ?? []) {
-    if (!pr.branch || isDefaultBranch(pr.branch, input.defaultBranch)) continue;
+    if (!pr.branch || isDefaultBranch(pr.branch, baseBranches)) continue;
     const norm = pr.branch.trim().toLowerCase();
     const parsed = pr.mergedAtIso ? Date.parse(pr.mergedAtIso) : Number.POSITIVE_INFINITY;
     const ts = Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
@@ -115,15 +130,19 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
     if (k) effectiveHandoffKey.set(s.id, k);
   }
 
-  // Map handoffGroupKey -> canonical lane key if any session in the chain has a worktree or non-default branch
+  // Map handoffGroupKey -> canonical lane key using the newest session's worktree or non-default branch
+  const sessionsByRecency = [...input.sessions].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
   const handoffToAnchor = new Map<string, string>();
-  for (const s of input.sessions) {
+  for (const s of sessionsByRecency) {
     const hKey = effectiveHandoffKey.get(s.id);
     if (!hKey) continue;
     const normWt = s.worktreePath?.replace(/[/\\]+$/, '');
-    if (normWt) {
+    const existing = handoffToAnchor.get(hKey);
+    if (normWt && !existing?.startsWith('wt:')) {
       handoffToAnchor.set(hKey, `wt:${normWt}`);
-    } else if (!isDefaultBranch(s.branch, input.defaultBranch) && !handoffToAnchor.has(hKey)) {
+    } else if (!existing && !isDefaultBranch(s.branch, baseBranches)) {
       handoffToAnchor.set(hKey, `branch:${s.branch}`);
     }
   }
@@ -139,7 +158,7 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
       key = handoffToAnchor.get(hKey) ?? hKey;
     } else if (normWt) {
       key = `wt:${normWt}`;
-    } else if (!isDefaultBranch(s.branch, input.defaultBranch)) {
+    } else if (!isDefaultBranch(s.branch, baseBranches)) {
       key = `branch:${s.branch}`;
     }
 
@@ -169,7 +188,7 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
       [...sortedAsc].reverse().find((m) => m.worktreePath)?.worktreePath?.replace(/[/\\]+$/, '');
     const branch = [...sortedAsc]
       .reverse()
-      .find((m) => m.branch && !isDefaultBranch(m.branch, input.defaultBranch))?.branch;
+      .find((m) => m.branch && !isDefaultBranch(m.branch, baseBranches))?.branch;
 
     const tipUpdatedMs = Date.parse(tipRaw.updatedAt);
     const ageMs = Number.isFinite(tipUpdatedMs) ? nowMs - tipUpdatedMs : Number.POSITIVE_INFINITY;
@@ -249,7 +268,7 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
       name: deriveLaneName({
         branch,
         worktreePath,
-        defaultBranch: input.defaultBranch,
+        baseBranches,
         fallbackTitle: tipAgent.summary,
       }),
       branch,
