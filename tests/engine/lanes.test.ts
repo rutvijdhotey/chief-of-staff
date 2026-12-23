@@ -93,7 +93,7 @@ describe('workstream lanes engine (D18)', () => {
     expect(res.standaloneAgents.map((a) => a.id)).toEqual(['branding']);
   });
 
-  it('drops lanes older than 24h unless backed by an open non-main worktree', () => {
+  it('drops lanes older than 24h, parking the ones whose worktree is still open', () => {
     const sessions: RawSession[] = [
       makeSession({
         id: 'old-closed',
@@ -122,8 +122,10 @@ describe('workstream lanes engine (D18)', () => {
       nowMs,
     });
 
-    expect(res.lanes).toHaveLength(1);
-    expect(res.lanes[0].tip.id).toBe('old-open-wt');
+    expect(res.lanes).toEqual([]);
+    expect(res.parkedLanes.map((l) => [l.tip.id, l.status, l.reason])).toEqual([
+      ['old-open-wt', 'parked', 'Quiet 2d · worktree open'],
+    ]);
   });
 
   it('produces unique lane IDs for long worktree paths, chains parentSessionId, and respects custom defaultBranch', () => {
@@ -184,7 +186,7 @@ describe('workstream lanes engine (D18)', () => {
     expect(res.supersededSessionIds.has('parent-1')).toBe(true);
   });
 
-  it('auto-resolves lanes whose branch is merged (PR or local git) or whose worktree was removed, folding recent tips into standaloneAgents', () => {
+  it('auto-resolves lanes whose branch is merged (PR or local git) or whose worktree was removed, listing recent ones as finished with the reason', () => {
     const sessions: RawSession[] = [
       // Lane 1: PR squash-merged 2m ago (worktree still on disk, Claude active flag still true)
       makeSession({
@@ -269,16 +271,16 @@ describe('workstream lanes engine (D18)', () => {
           summary: 'Earlier PR',
         },
       ],
-      mergedBranches: ['feat/local-merge'],
+      branches: new Map([['feat/local-merge', { merged: true, remoteGone: false }]]),
       nowMs,
     });
 
     expect(res.lanes.map((l) => l.tip.id)).toEqual(['reused-branch', 'still-open']);
-    // Resolved tips (within 24h) fold into standaloneAgents, while superseded parents stay suppressed
-    expect(res.standaloneAgents.map((a) => a.id)).toEqual([
-      'merged-pr-tip',
-      'removed-wt',
-      'merged-local',
+    expect(res.standaloneAgents).toEqual([]);
+    expect(res.finishedLanes.map((l) => [l.tip.id, l.status, l.reason])).toEqual([
+      ['merged-pr-tip', 'finished', 'PR #10 merged 2m ago'],
+      ['removed-wt', 'finished', 'Worktree removed'],
+      ['merged-local', 'finished', 'Branch merged'],
     ]);
     expect(res.supersededSessionIds.has('merged-pr-parent')).toBe(true);
   });
@@ -509,5 +511,99 @@ describe('workstream lanes engine (D18)', () => {
       expect(standaloneIds.has(s.id)).toBe(false);
     }
     expect(standaloneIds.has('idle-base')).toBe(true);
+  });
+
+  const build = (
+    sessions: RawSession[],
+    extra: Partial<Parameters<typeof buildWorkstreamLanes>[0]> = {},
+  ) =>
+    buildWorkstreamLanes({
+      sessions,
+      agents: buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length),
+      worktrees: [
+        { path: '/repo', branch: 'v2', isMain: true },
+        { path: '/repo/wt', branch: 'feat/x', isMain: false },
+      ],
+      defaultBranch: 'main',
+      nowMs,
+      ...extra,
+    });
+
+  it('drops standalone chats older than 24h', () => {
+    const res = build([
+      makeSession({ id: 'recent', branch: 'v2', updatedAt: '2026-12-22T01:00:00Z' }),
+      makeSession({ id: 'old', branch: 'v2', updatedAt: '2026-12-20T01:00:00Z' }),
+    ]);
+    expect(res.standaloneAgents.map((a) => a.id)).toEqual(['recent']);
+  });
+
+  it('never finishes a live or waiting chat because git says its branch is merged', () => {
+    const branches = new Map([['feat/x', { merged: true, remoteGone: false }]]);
+    const chat = makeSession({
+      id: 'x',
+      active: true,
+      branch: 'feat/x',
+      worktreePath: '/repo/wt',
+      updatedAt: '2026-12-22T08:04:00Z',
+    });
+    expect(build([chat], { branches }).lanes.map((l) => l.status)).toEqual(['live']);
+    expect(
+      build([{ ...chat, active: false }], { branches, waitingSessionIds: new Set(['x']) }).lanes.map(
+        (l) => l.status,
+      ),
+    ).toEqual(['waiting']);
+    expect(build([{ ...chat, active: false }], { branches }).finishedLanes).toHaveLength(1);
+  });
+
+  it('finishes a squash-merged lane whose chat kept talking after the merge, unless it has newer commits', () => {
+    const chat = makeSession({ id: 'x', branch: 'feat/x', updatedAt: '2026-12-22T08:00:00Z' });
+    const mergedPrs = [
+      {
+        id: 'pr-5',
+        num: 5,
+        title: 'X',
+        branch: 'feat/x',
+        mergedAt: '35m ago',
+        mergedAtIso: '2026-12-22T07:30:00Z',
+        summary: 'X',
+      },
+    ];
+    const withTip = (iso: string) =>
+      build([chat], {
+        mergedPrs,
+        branches: new Map([
+          ['feat/x', { merged: false, remoteGone: true, tipMs: Date.parse(iso) }],
+        ]),
+      });
+    expect(withTip('2026-12-22T07:20:00Z').finishedLanes.map((l) => l.reason)).toEqual([
+      'PR #5 merged 35m ago',
+    ]);
+    expect(withTip('2026-12-22T07:50:00Z').finishedLanes).toEqual([]);
+  });
+
+  it('asks rather than hides when the remote branch is gone but commits are unmerged', () => {
+    const chat = makeSession({ id: 'x', branch: 'feat/x', updatedAt: '2026-12-22T07:00:00Z' });
+    const branches = new Map([
+      ['feat/x', { merged: false, remoteGone: true, unmergedCommits: 3 }],
+    ]);
+    const lane = build([chat], { branches }).lanes[0];
+    expect([lane.status, lane.statusLabel, lane.reason]).toEqual([
+      'idle',
+      'Finished?',
+      'Remote branch gone · 3 unmerged commits',
+    ]);
+    const parked = build([{ ...chat, worktreePath: '/repo/wt', updatedAt: '2026-12-19T08:05:00Z' }], {
+      branches,
+    }).parkedLanes[0];
+    expect(parked.reason).toBe('Remote branch gone · 3 unmerged commits');
+  });
+
+  it('treats branches that PRs merge into as base branches even when another branch is checked out', () => {
+    const res = build([makeSession({ id: 'v2-chat', branch: 'v2' })], {
+      worktrees: [{ path: '/repo', branch: 'feat/other', isMain: true }],
+      baseBranches: ['v2'],
+    });
+    expect(res.lanes).toEqual([]);
+    expect(res.standaloneAgents.map((a) => a.id)).toEqual(['v2-chat']);
   });
 });

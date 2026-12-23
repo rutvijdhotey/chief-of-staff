@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import type {
   AgentTask,
+  BranchEvidence,
   GitWorktreeInfo,
   LaneStatus,
   LaneTrailItem,
@@ -16,8 +17,12 @@ const LANE_24H_MS = 24 * 60 * 60 * 1000;
 const MERGE_REUSE_GRACE_MS = 60 * 1000;
 const DEFAULT_BRANCH_NAMES = new Set(['main', 'master', 'unknown', 'head', 'detached']);
 
-function buildBaseBranches(defaultBranch: string | undefined, worktrees: GitWorktreeInfo[]): Set<string> {
-  const base = new Set(DEFAULT_BRANCH_NAMES);
+function buildBaseBranches(
+  defaultBranch: string | undefined,
+  worktrees: GitWorktreeInfo[],
+  known: string[],
+): Set<string> {
+  const base = new Set([...DEFAULT_BRANCH_NAMES, ...known.map((b) => b.toLowerCase())]);
   if (defaultBranch?.trim()) {
     base.add(defaultBranch.trim().toLowerCase());
   }
@@ -65,12 +70,17 @@ export interface BuildLanesInput {
   waitingSessionIds?: Set<string>;
   stoppedSessionIds?: Set<string>;
   mergedPrs?: MergedPrItem[];
-  mergedBranches?: string[];
+  /** Git evidence per local branch; a branch missing from the map has been deleted. */
+  branches?: Map<string, BranchEvidence>;
+  /** Branches known to receive merges, besides the default one. */
+  baseBranches?: string[];
   nowMs?: number;
 }
 
 export interface BuildLanesResult {
   lanes: WorkstreamLane[];
+  finishedLanes: WorkstreamLane[];
+  parkedLanes: WorkstreamLane[];
   standaloneAgents: AgentTask[];
   supersededSessionIds: Set<string>;
 }
@@ -82,26 +92,23 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
   const activeWorktreePaths = new Set(
     input.worktrees.filter((w) => !w.isMain).map((w) => w.path.replace(/[/\\]+$/, '')),
   );
-  const baseBranches = buildBaseBranches(input.defaultBranch, input.worktrees);
+  const baseBranches = buildBaseBranches(
+    input.defaultBranch,
+    input.worktrees,
+    input.baseBranches ?? [],
+  );
   const waitingIds = input.waitingSessionIds ?? new Set<string>();
   const stoppedIds = input.stoppedSessionIds ?? new Set<string>();
 
-  const locallyMergedBranches = new Set<string>();
-  for (const b of input.mergedBranches ?? []) {
-    if (!isDefaultBranch(b, baseBranches)) {
-      locallyMergedBranches.add(b.trim().toLowerCase());
-    }
-  }
-
-  const mergedPrLatestMsByBranch = new Map<string, number>();
+  const latestMergedPrByBranch = new Map<string, { pr: MergedPrItem; ms: number }>();
   for (const pr of input.mergedPrs ?? []) {
     if (!pr.branch || isDefaultBranch(pr.branch, baseBranches)) continue;
     const norm = pr.branch.trim().toLowerCase();
     const parsed = pr.mergedAtIso ? Date.parse(pr.mergedAtIso) : Number.POSITIVE_INFINITY;
     const ts = Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
-    const prev = mergedPrLatestMsByBranch.get(norm);
-    if (prev === undefined || ts > prev) {
-      mergedPrLatestMsByBranch.set(norm, ts);
+    const prev = latestMergedPrByBranch.get(norm);
+    if (!prev || ts > prev.ms) {
+      latestMergedPrByBranch.set(norm, { pr, ms: ts });
     }
   }
 
@@ -178,6 +185,8 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
   }
 
   const lanes: WorkstreamLane[] = [];
+  const finishedLanes: WorkstreamLane[] = [];
+  const parkedLanes: WorkstreamLane[] = [];
   const supersededSessionIds = new Set<string>();
 
   for (const [key, members] of groups.entries()) {
@@ -201,48 +210,65 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
     const hasOpenWorktree = Boolean(worktreePath && activeWorktreePaths.has(worktreePath));
     const worktreeRemoved = Boolean(worktreePath && !hasOpenWorktree);
 
-    const normBranch = branch?.trim().toLowerCase();
-    let isMergedBranch = false;
-    if (normBranch) {
-      if (locallyMergedBranches.has(normBranch)) {
-        isMergedBranch = true;
-      } else if (mergedPrLatestMsByBranch.has(normBranch)) {
-        const mergedAtMs = mergedPrLatestMsByBranch.get(normBranch)!;
-        if (
-          !Number.isFinite(mergedAtMs) ||
-          !Number.isFinite(tipUpdatedMs) ||
-          tipUpdatedMs <= mergedAtMs + MERGE_REUSE_GRACE_MS
-        ) {
-          isMergedBranch = true;
-        }
-      }
-    }
-
-    // Auto-resolve rule: branch merged (PR or local git) OR backing worktree removed
-    if (isMergedBranch || worktreeRemoved) {
-      if (ageMs <= LANE_24H_MS) {
-        ungrouped.push(tipRaw);
-      }
-      continue;
-    }
-
-    // Visibility rule: active within 24h OR backed by an open non-main worktree
-    if (ageMs > LANE_24H_MS && !hasOpenWorktree) {
-      continue;
-    }
-
     const isWaiting = waitingIds.has(tipRaw.id);
-    const isStopped = stoppedIds.has(tipRaw.id);
-    const isLive = !isWaiting && !isStopped && tipRaw.active;
-    const status: LaneStatus = isWaiting ? 'waiting' : isLive ? 'live' : 'idle';
-    const statusLabel =
-      status === 'waiting'
-        ? 'Waiting'
-        : status === 'idle'
-          ? 'Idle'
-          : tipAgent.workType === 'Blocked'
-            ? 'Waiting'
-            : tipAgent.workType;
+    const isLive = !isWaiting && !stoppedIds.has(tipRaw.id) && tipRaw.active;
+    const evidence = branch ? input.branches?.get(branch.trim()) : undefined;
+
+    let finishedReason: string | undefined;
+    let finishedMs = tipUpdatedMs;
+    const mergedPr = branch ? latestMergedPrByBranch.get(branch.trim().toLowerCase()) : undefined;
+    if (mergedPr) {
+      const quietSinceMerge =
+        !Number.isFinite(tipUpdatedMs) || tipUpdatedMs <= mergedPr.ms + MERGE_REUSE_GRACE_MS;
+      // Chats often keep talking after their PR merges. Once quiet, only newer commits mean more work.
+      const noNewerCommits =
+        !isLive &&
+        !isWaiting &&
+        input.branches !== undefined &&
+        (evidence?.tipMs === undefined || evidence.tipMs <= mergedPr.ms);
+      if (quietSinceMerge || noNewerCommits) {
+        finishedReason = `PR #${mergedPr.pr.num} merged ${mergedPr.pr.mergedAt}`;
+        if (Number.isFinite(mergedPr.ms)) finishedMs = Math.max(mergedPr.ms, tipUpdatedMs);
+      }
+    }
+    if (!finishedReason && evidence?.merged && !isLive && !isWaiting) {
+      finishedReason = 'Branch merged';
+    }
+    if (!finishedReason && worktreeRemoved) finishedReason = 'Worktree removed';
+
+    const unmerged = evidence?.remoteGone ? (evidence.unmergedCommits ?? 0) : 0;
+    const maybeFinishedReason =
+      unmerged > 0
+        ? `Remote branch gone · ${unmerged} unmerged commit${unmerged === 1 ? '' : 's'}`
+        : undefined;
+
+    let status: LaneStatus;
+    let statusLabel: string;
+    let reason: string | undefined;
+    if (finishedReason) {
+      if (nowMs - finishedMs > LANE_24H_MS) continue;
+      status = 'finished';
+      statusLabel = 'Finished';
+      reason = finishedReason;
+    } else if (isWaiting) {
+      status = 'waiting';
+      statusLabel = 'Waiting';
+    } else if (isLive) {
+      status = 'live';
+      statusLabel = tipAgent.workType === 'Blocked' ? 'Waiting' : tipAgent.workType;
+    } else if (ageMs <= LANE_24H_MS) {
+      status = 'idle';
+      statusLabel = maybeFinishedReason ? 'Finished?' : 'Idle';
+      reason = maybeFinishedReason;
+    } else if (hasOpenWorktree) {
+      status = 'parked';
+      statusLabel = 'Parked';
+      reason =
+        maybeFinishedReason ??
+        `Quiet ${formatRelativeAge(tipRaw.updatedAt, nowDate).replace(' ago', '')} · worktree open`;
+    } else {
+      continue;
+    }
 
     let totalCostUsd = 0;
     let anyEstimated = false;
@@ -269,7 +295,9 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
     const keyHash = createHash('sha256').update(key).digest('hex').slice(0, 10);
     const slug = key.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28);
 
-    lanes.push({
+    const bucket =
+      status === 'finished' ? finishedLanes : status === 'parked' ? parkedLanes : lanes;
+    bucket.push({
       id: `lane-${slug ? `${slug}-` : ''}${keyHash}`,
       name: deriveLaneName({
         branch,
@@ -282,6 +310,7 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
       tool: tipAgent.tool,
       status,
       statusLabel,
+      reason,
       tip: tipAgent,
       activity,
       handoffCount: sortedAsc.length,
@@ -297,6 +326,8 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
     live: 0,
     waiting: 1,
     idle: 2,
+    finished: 3,
+    parked: 4,
   };
   lanes.sort(
     (a, b) =>
@@ -304,11 +335,16 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
       b.updatedAt.localeCompare(a.updatedAt),
   );
 
+  const byRecency = (a: WorkstreamLane, b: WorkstreamLane) => b.updatedAt.localeCompare(a.updatedAt);
+  finishedLanes.sort(byRecency);
+  parkedLanes.sort(byRecency);
+
   const standaloneAgents = ungrouped
+    .filter((s) => nowMs - Date.parse(s.updatedAt) <= LANE_24H_MS)
     .sort((a, b) => Number(b.active) - Number(a.active) || b.updatedAt.localeCompare(a.updatedAt))
     .map((s) => agentById.get(s.id))
     .filter((a): a is AgentTask => Boolean(a))
     .slice(0, 8);
 
-  return { lanes, standaloneAgents, supersededSessionIds };
+  return { lanes, finishedLanes, parkedLanes, standaloneAgents, supersededSessionIds };
 }

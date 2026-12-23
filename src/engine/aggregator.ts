@@ -3,19 +3,26 @@ import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import chokidar from 'chokidar';
-import type { HookEvent, ProjectSnapshot, ToolKind } from '../types.js';
+import type { BranchEvidence, HookEvent, ProjectSnapshot, ToolKind } from '../types.js';
 import { collectClaudeSessions, encodeClaudeProjectPath } from '../collectors/claude.js';
 import { collectAntigravitySessions } from '../collectors/antigravity.js';
 import {
-  collectDefaultBranch,
   collectGhMilestones,
   collectGitState,
   collectGitWorktrees,
-  collectMergedBranches,
   collectPrs24h,
+  defaultExec,
   fetchPrCiStatus,
   mergePullRequest,
+  type ExecFn,
 } from '../collectors/git-gh.js';
+import {
+  collectBranchEvidence,
+  collectProjectRemote,
+  countUnmergedCommits,
+  filterExistingRefs,
+  type ProjectRemote,
+} from '../collectors/project-git.js';
 import { detectProjectProgress } from '../collectors/tracker.js';
 import {
   collectAccountRollingUsage,
@@ -31,6 +38,7 @@ import {
   detectCollisions,
   detectStaleWork,
 } from './rework.js';
+import { hookBelongsToProject } from './hook-scope.js';
 import { buildWorkstreamLanes } from './lanes.js';
 import { computeNextMoves, DedupEngine } from './dedup.js';
 import {
@@ -39,6 +47,13 @@ import {
   saveRegisteredProjects,
 } from './registry.js';
 import { sendSessionReply } from '../bridge/reply.js';
+
+const GITHUB_CACHE_MS = 20_000;
+
+interface GithubData {
+  prs: Awaited<ReturnType<typeof collectPrs24h>>;
+  milestones: Awaited<ReturnType<typeof collectGhMilestones>>;
+}
 
 function normalizeInitialProjectPath(p: string): string {
   const resolved = resolve(p);
@@ -56,6 +71,7 @@ export interface CosAggregatorOptions {
   staleHours?: number;
   antigravityBrainDir?: string;
   claudeProjectsRoot?: string;
+  execFn?: ExecFn;
 }
 
 export class CosAggregator {
@@ -65,6 +81,13 @@ export class CosAggregator {
   private readonly staleHours: number;
   private readonly antigravityBrainDir: string;
   private readonly claudeProjectsRoot?: string;
+  private readonly execFn: ExecFn;
+  private readonly githubCache = new Map<
+    string,
+    { fetchedAtMs: number; slug?: string; data: Promise<GithubData> }
+  >();
+  /** The GitHub repo each project's PR numbers came from, so a merge hits the same repo. */
+  private readonly remoteByProject = new Map<string, ProjectRemote>();
   private readonly dedupEngines = new Map<string, DedupEngine>();
   private readonly lastWorktreesByRepo = new Map<string, string[]>();
   private readonly stoppedSessions = new Map<string, number>();
@@ -84,6 +107,45 @@ export class CosAggregator {
     this.antigravityBrainDir =
       opts.antigravityBrainDir ?? join(homedir(), '.gemini', 'antigravity', 'brain');
     this.claudeProjectsRoot = opts.claudeProjectsRoot;
+    this.execFn = opts.execFn ?? defaultExec;
+  }
+
+  private async currentBranch(repoPath: string): Promise<string> {
+    try {
+      const res = await this.execFn('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoPath });
+      return res.stdout.trim() || 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /** Snapshots can run every few seconds while chats write; GitHub does not need asking each time. */
+  private githubData(target: string, slug: string | undefined): Promise<GithubData> {
+    const now = Date.now();
+    const cached = this.githubCache.get(target);
+    if (cached && cached.slug === slug && now - cached.fetchedAtMs < GITHUB_CACHE_MS) {
+      return cached.data;
+    }
+    const data = Promise.all([
+      collectPrs24h(target, this.execFn, new Date(now), slug),
+      collectGhMilestones(target, this.execFn, slug),
+    ]).then(([prs, milestones]) => ({ prs, milestones }));
+    this.githubCache.set(target, { fetchedAtMs: now, slug, data });
+    return data;
+  }
+
+  private async collectLaneEvidence(
+    target: string,
+    baseRefs: string[],
+    sessionBranches: Array<string | undefined>,
+  ): Promise<Map<string, BranchEvidence>> {
+    const branches = await collectBranchEvidence(target, baseRefs, this.execFn);
+    for (const name of new Set(sessionBranches)) {
+      const ev = name ? branches.get(name) : undefined;
+      if (!name || !ev?.remoteGone || ev.merged) continue;
+      ev.unmergedCommits = await countUnmergedCommits(target, name, baseRefs, this.execFn);
+    }
+    return branches;
   }
 
   private enqueueRegistryOp<T>(fn: () => Promise<T>): Promise<T> {
@@ -200,23 +262,43 @@ export class CosAggregator {
   async getSnapshot(repoPath?: string): Promise<ProjectSnapshot> {
     const target = normalizeInitialProjectPath(repoPath ?? this.projects[0] ?? process.cwd());
 
-    const worktrees = await collectGitWorktrees(target);
+    const [worktrees, checkedOut] = await Promise.all([
+      collectGitWorktrees(target, this.execFn),
+      this.currentBranch(target),
+    ]);
     this.lastWorktreesByRepo.set(
       target,
       worktrees.filter((w) => !w.isMain).map((w) => w.path),
     );
-    const [claudeSessions, agySessions, gitState, defaultBranch, prData, ghMilestones] =
+    const remote = await collectProjectRemote(target, checkedOut, this.execFn);
+    this.remoteByProject.set(target, remote);
+    const { defaultBranch } = remote;
+    const [claudeSessions, agySessions, github] =
       await Promise.all([
         collectClaudeSessions(target, {
           claudeProjectsRoot: this.claudeProjectsRoot,
           worktrees,
         }),
         collectAntigravitySessions(target),
-        collectGitState(target),
-        collectDefaultBranch(target),
-        collectPrs24h(target),
-        collectGhMilestones(target),
+        this.githubData(target, remote.slug),
       ]);
+    const { prs: prData, milestones: ghMilestones } = github;
+
+    // Branches that PRs merge into are base branches too, whatever is checked out here.
+    const prBases = Array.from(
+      new Set(prData.mergedRecent.flatMap((p) => (p.baseBranch ? [p.baseBranch] : []))),
+    ).filter((b) => !b.includes('/'));
+    const baseRefs = Array.from(
+      new Set([
+        ...remote.baseRefs,
+        ...(await filterExistingRefs(
+          target,
+          remote.remote ? prBases.map((b) => `refs/remotes/${remote.remote}/${b}`) : [],
+          this.execFn,
+        )),
+      ]),
+    );
+    const gitState = await collectGitState(target, this.execFn, baseRefs);
 
     const sessions = [...claudeSessions, ...agySessions].sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
@@ -288,10 +370,11 @@ export class CosAggregator {
     );
     const agents = allAgents.slice(0, 12);
 
-    const mergedBaseRefs = [defaultBranch, gitState.branch].filter(
-      (b): b is string => Boolean(b && b !== 'unknown' && b !== 'HEAD'),
+    const branches = await this.collectLaneEvidence(
+      target,
+      baseRefs,
+      sessions.map((s) => s.branch),
     );
-    const mergedBranches = await collectMergedBranches(target, mergedBaseRefs);
     const stoppedSessionIds = new Set<string>();
     for (const s of sessions) {
       const stoppedAt = this.stoppedSessions.get(s.id);
@@ -302,19 +385,30 @@ export class CosAggregator {
       }
     }
 
-    const initialLanes = buildWorkstreamLanes({
+    const laneInput = {
       sessions,
       agents: allAgents,
       worktrees,
       defaultBranch,
+      baseBranches: prBases,
       stoppedSessionIds,
-      mergedPrs: prData.merged,
-      mergedBranches,
+      mergedPrs: prData.mergedRecent,
+      branches,
       nowMs,
-    });
+    };
+    const initialLanes = buildWorkstreamLanes(laneInput);
 
-    const scopedHooks = this.hookEvents.filter(
-      (ev) => !ev.repoPath || resolve(ev.repoPath) === target,
+    const hookScope = {
+      target,
+      worktreePaths: worktrees.filter((w) => !w.isMain).map((w) => w.path),
+      sessionIds: new Set(sessions.map((s) => s.id)),
+      otherProjects: this.projects.filter((p) => p !== target),
+    };
+    const scopedHooks = this.hookEvents.filter((ev) =>
+      hookBelongsToProject(
+        ev.repoPath ? { ...ev, repoPath: normalizeInitialProjectPath(ev.repoPath) } : ev,
+        hookScope,
+      ),
     );
     const dedup = this.getDedupEngine(target);
     const alerts = await dedup.filterAlerts(rawAlerts);
@@ -327,19 +421,9 @@ export class CosAggregator {
     });
 
     const waitingSessionIds = new Set(needsMe.map((nm) => nm.sessionId));
-    const { lanes, standaloneAgents } =
+    const { lanes, finishedLanes, parkedLanes, standaloneAgents } =
       waitingSessionIds.size > 0
-        ? buildWorkstreamLanes({
-            sessions,
-            agents: allAgents,
-            worktrees,
-            defaultBranch,
-            waitingSessionIds,
-            stoppedSessionIds,
-            mergedPrs: prData.merged,
-            mergedBranches,
-            nowMs,
-          })
+        ? buildWorkstreamLanes({ ...laneInput, waitingSessionIds })
         : initialLanes;
 
     const moves = computeNextMoves({
@@ -360,6 +444,8 @@ export class CosAggregator {
       prsMerged: prData.merged,
       agents,
       lanes,
+      finishedLanes,
+      parkedLanes,
       standaloneAgents,
       alerts,
       moves,
@@ -374,8 +460,11 @@ export class CosAggregator {
     prNumber: number,
     force: boolean,
   ): Promise<{ ok: boolean; status: number; message: string }> {
-    const target = resolve(repoPath);
-    const ciStatus = await fetchPrCiStatus(target, prNumber);
+    const target = normalizeInitialProjectPath(repoPath);
+    const { slug } =
+      this.remoteByProject.get(target) ??
+      (await collectProjectRemote(target, await this.currentBranch(target), this.execFn));
+    const ciStatus = await fetchPrCiStatus(target, prNumber, this.execFn, slug);
     if (ciStatus === null && !force) {
       return {
         ok: false,
@@ -383,7 +472,14 @@ export class CosAggregator {
         message: 'Unable to verify PR CI status via gh; refusing unforced merge (fail-closed).',
       };
     }
-    return mergePullRequest(target, prNumber, { ciStatus: ciStatus ?? 'fail', force });
+    const result = await mergePullRequest(target, prNumber, {
+      ciStatus: ciStatus ?? 'fail',
+      force,
+      execFn: this.execFn,
+      slug,
+    });
+    this.githubCache.delete(target);
+    return result;
   }
 
   async replyToSession(

@@ -11,7 +11,7 @@ export type ExecFn = (
   opts?: { cwd?: string; timeout?: number },
 ) => Promise<{ stdout: string; stderr: string }>;
 
-const defaultExec: ExecFn = async (cmd, args, opts) => {
+export const defaultExec: ExecFn = async (cmd, args, opts) => {
   const res = await execFileAsync(cmd, args, {
     cwd: opts?.cwd,
     timeout: opts?.timeout ?? 15_000,
@@ -35,6 +35,7 @@ export function formatRelativeAge(isoDate: string | undefined, now = new Date())
 export async function collectGitState(
   repoPath: string,
   execFn: ExecFn = defaultExec,
+  baseRefs: string[] = [],
 ): Promise<{
   branch: string;
   dirtyFiles: string[];
@@ -54,7 +55,7 @@ export async function collectGitState(
   }
 
   try {
-    const st = await execFn('git', ['status', '--porcelain'], { cwd: repoPath });
+    const st = await execFn('git', ['--no-optional-locks', 'status', '--porcelain'], { cwd: repoPath });
     dirtyFiles = st.stdout
       .split('\n')
       .map((l) => l.slice(3).trim())
@@ -64,7 +65,7 @@ export async function collectGitState(
   }
 
   try {
-    const lc = await execFn('git', ['log', '-1', '--format=%cI'], { cwd: repoPath });
+    const lc = await execFn('git', ['log', '-1', '--format=%cI', 'HEAD', ...baseRefs], { cwd: repoPath });
     const iso = lc.stdout.trim();
     if (iso) lastCommitIso = iso;
   } catch {
@@ -127,21 +128,6 @@ export function parseGitWorktreePorcelain(
   return out;
 }
 
-export async function collectDefaultBranch(
-  repoPath: string,
-  execFn: ExecFn = defaultExec,
-): Promise<string | undefined> {
-  try {
-    const res = await execFn('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], {
-      cwd: repoPath,
-    });
-    const ref = res.stdout.trim().replace(/^origin\//, '');
-    return ref || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export async function collectGitWorktrees(
   repoPath: string,
   execFn: ExecFn = defaultExec,
@@ -154,38 +140,8 @@ export async function collectGitWorktrees(
   }
 }
 
-export async function collectMergedBranches(
-  repoPath: string,
-  baseRefs?: string | string[],
-  execFn: ExecFn = defaultExec,
-): Promise<string[]> {
-  const rawRefs = Array.isArray(baseRefs) ? baseRefs : baseRefs ? [baseRefs] : [];
-  const refs = Array.from(
-    new Set(rawRefs.map((r) => r.trim()).filter((r) => r && r.toLowerCase() !== 'unknown')),
-  );
-  if (refs.length === 0) refs.push('HEAD');
-
-  const merged = new Set<string>();
-  const refSetLower = new Set(refs.map((r) => r.toLowerCase()));
-
-  for (const baseRef of refs) {
-    try {
-      const res = await execFn(
-        'git',
-        ['branch', '--merged', baseRef, '--format=%(refname:short)'],
-        { cwd: repoPath },
-      );
-      for (const line of res.stdout.split('\n')) {
-        const b = line.trim();
-        if (!b || refSetLower.has(b.toLowerCase())) continue;
-        merged.add(b);
-      }
-    } catch {
-      // Ignore missing/unborn ref and try remaining base refs
-    }
-  }
-
-  return Array.from(merged);
+function repoArgs(slug: string | undefined): string[] {
+  return slug ? ['-R', slug] : [];
 }
 
 function summarizeCi(checks: unknown): { ci: CiStatus; ciText: string } {
@@ -212,7 +168,15 @@ export async function collectPrs24h(
   repoPath: string,
   execFn: ExecFn = defaultExec,
   now = new Date(),
-): Promise<{ open: PrItem[]; merged: MergedPrItem[]; ghAvailable: boolean }> {
+  slug?: string,
+): Promise<{
+  open: PrItem[];
+  /** Merged in the last 24h. */
+  merged: MergedPrItem[];
+  /** The latest merged PRs of any age: evidence that a lane is finished. */
+  mergedRecent: MergedPrItem[];
+  ghAvailable: boolean;
+}> {
   try {
     const [openRes, mergedRes] = await Promise.all([
       execFn(
@@ -226,6 +190,7 @@ export async function collectPrs24h(
           '25',
           '--json',
           'number,title,headRefName,additions,deletions,statusCheckRollup,updatedAt,url,body',
+          ...repoArgs(slug),
         ],
         { cwd: repoPath },
       ),
@@ -237,9 +202,10 @@ export async function collectPrs24h(
           '--state',
           'merged',
           '--limit',
-          '25',
+          '100',
           '--json',
-          'number,title,headRefName,mergedAt,url,body',
+          'number,title,headRefName,baseRefName,mergedAt,url,body',
+          ...repoArgs(slug),
         ],
         { cwd: repoPath },
       ),
@@ -275,12 +241,8 @@ export async function collectPrs24h(
       };
     });
 
-    const merged: MergedPrItem[] = rawMerged
-      .filter((p) => {
-        if (typeof p.mergedAt !== 'string') return false;
-        const ms = Date.parse(p.mergedAt);
-        return Number.isFinite(ms) && ms >= cutoffMs;
-      })
+    const mergedRecent: MergedPrItem[] = rawMerged
+      .filter((p) => typeof p.mergedAt === 'string' && Number.isFinite(Date.parse(p.mergedAt)))
       .map((p) => {
         const num = Number(p.number);
         const mergedAt = typeof p.mergedAt === 'string' ? p.mergedAt : undefined;
@@ -293,6 +255,8 @@ export async function collectPrs24h(
           num,
           title: String(p.title ?? `PR #${num}`),
           branch,
+          baseBranch:
+            typeof p.baseRefName === 'string' && p.baseRefName ? p.baseRefName : undefined,
           mergedAt: formatRelativeAge(mergedAt, now),
           mergedAtIso: mergedAt,
           summary: String(p.title ?? ''),
@@ -300,9 +264,11 @@ export async function collectPrs24h(
         };
       });
 
-    return { open, merged, ghAvailable: true };
+    const merged = mergedRecent.filter((p) => Date.parse(p.mergedAtIso ?? '') >= cutoffMs);
+
+    return { open, merged, mergedRecent, ghAvailable: true };
   } catch {
-    return { open: [], merged: [], ghAvailable: false };
+    return { open: [], merged: [], mergedRecent: [], ghAvailable: false };
   }
 }
 
@@ -310,12 +276,13 @@ export async function fetchPrCiStatus(
   repoPath: string,
   prNumber: number,
   execFn: ExecFn = defaultExec,
+  slug?: string,
 ): Promise<CiStatus | null> {
   if (!Number.isInteger(prNumber) || prNumber <= 0) return null;
   try {
     const res = await execFn(
       'gh',
-      ['pr', 'view', String(prNumber), '--json', 'statusCheckRollup'],
+      ['pr', 'view', String(prNumber), '--json', 'statusCheckRollup', ...repoArgs(slug)],
       { cwd: repoPath },
     );
     const parsed = JSON.parse(res.stdout || '{}') as { statusCheckRollup?: unknown };
@@ -328,9 +295,10 @@ export async function fetchPrCiStatus(
 export async function collectGhMilestones(
   repoPath: string,
   execFn: ExecFn = defaultExec,
+  slug?: string,
 ): Promise<GhMilestone[]> {
   try {
-    const res = await execFn('gh', ['api', 'repos/{owner}/{repo}/milestones?state=all'], {
+    const res = await execFn('gh', ['api', `repos/${slug ?? '{owner}/{repo}'}/milestones?state=all`], {
       cwd: repoPath,
     });
     const parsed = JSON.parse(res.stdout || '[]');
@@ -355,7 +323,7 @@ export async function collectGhMilestones(
 export async function mergePullRequest(
   repoPath: string,
   prNumber: number,
-  opts: { ciStatus: CiStatus; force: boolean; execFn?: ExecFn },
+  opts: { ciStatus: CiStatus; force: boolean; execFn?: ExecFn; slug?: string },
 ): Promise<{ ok: boolean; status: number; message: string }> {
   if (!Number.isInteger(prNumber) || prNumber <= 0) {
     return { ok: false, status: 400, message: 'Invalid PR number' };
@@ -372,7 +340,7 @@ export async function mergePullRequest(
   const execFn = opts.execFn ?? defaultExec;
   try {
     // Plain squash merge ONLY; never pass --admin to bypass branch protection (D12).
-    const res = await execFn('gh', ['pr', 'merge', String(prNumber), '--squash'], {
+    const res = await execFn('gh', ['pr', 'merge', String(prNumber), '--squash', ...repoArgs(opts.slug)], {
       cwd: repoPath,
     });
     return {
