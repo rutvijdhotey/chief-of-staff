@@ -11,6 +11,7 @@ import {
   collectGhMilestones,
   collectGitState,
   collectGitWorktrees,
+  collectMergedBranches,
   collectPrs24h,
   fetchPrCiStatus,
   mergePullRequest,
@@ -66,6 +67,7 @@ export class CosAggregator {
   private readonly claudeProjectsRoot?: string;
   private readonly dedupEngines = new Map<string, DedupEngine>();
   private readonly lastWorktreesByRepo = new Map<string, string[]>();
+  private readonly stoppedSessions = new Map<string, number>();
   private hookEvents: HookEvent[] = [];
   private registryQueue: Promise<unknown> = Promise.resolve();
   private rollingCache?: {
@@ -178,7 +180,16 @@ export class CosAggregator {
       if (ev.event === 'Stop' && e.sessionId === ev.sessionId) return false;
       return true;
     });
-    if (ev.event !== 'Stop') {
+    if (ev.event === 'Stop') {
+      const stopTs = Date.parse(ev.timestamp);
+      const now = Date.now();
+      this.stoppedSessions.set(ev.sessionId, Number.isFinite(stopTs) ? stopTs : now);
+      const stopCutoff = now - 24 * 60 * 60 * 1000;
+      for (const [sid, ts] of this.stoppedSessions.entries()) {
+        if (ts < stopCutoff) this.stoppedSessions.delete(sid);
+      }
+    } else {
+      this.stoppedSessions.delete(ev.sessionId);
       this.hookEvents.push(ev);
     }
     if (this.hookEvents.length > 100) {
@@ -277,11 +288,25 @@ export class CosAggregator {
     );
     const agents = allAgents.slice(0, 12);
 
+    const mergedBranches = await collectMergedBranches(target, defaultBranch);
+    const stoppedSessionIds = new Set<string>();
+    for (const s of sessions) {
+      const stoppedAt = this.stoppedSessions.get(s.id);
+      if (stoppedAt === undefined) continue;
+      const updatedMs = Date.parse(s.updatedAt);
+      if (!Number.isFinite(updatedMs) || stoppedAt >= updatedMs - 5_000) {
+        stoppedSessionIds.add(s.id);
+      }
+    }
+
     const initialLanes = buildWorkstreamLanes({
       sessions,
       agents: allAgents,
       worktrees,
       defaultBranch,
+      stoppedSessionIds,
+      mergedPrs: prData.merged,
+      mergedBranches,
       nowMs,
     });
 
@@ -307,6 +332,9 @@ export class CosAggregator {
             worktrees,
             defaultBranch,
             waitingSessionIds,
+            stoppedSessionIds,
+            mergedPrs: prData.merged,
+            mergedBranches,
             nowMs,
           })
         : initialLanes;

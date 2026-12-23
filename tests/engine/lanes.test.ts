@@ -183,4 +183,139 @@ describe('workstream lanes engine (D18)', () => {
     expect(chainLane?.handoffCount).toBe(2);
     expect(res.supersededSessionIds.has('parent-1')).toBe(true);
   });
+
+  it('auto-resolves lanes whose branch is merged (PR or local git) or whose worktree was removed, folding recent tips into standaloneAgents', () => {
+    const sessions: RawSession[] = [
+      // Lane 1: PR squash-merged 2m ago (worktree still on disk, Claude active flag still true)
+      makeSession({
+        id: 'merged-pr-parent',
+        branch: 'feat/merged-pr',
+        worktreePath: '/repo/.claude/worktrees/merged-pr',
+        handoffGroupKey: 'handoff:merged-pr',
+        summary: 'Parent merged PR chat',
+        updatedAt: '2026-12-22T07:30:00Z',
+      }),
+      makeSession({
+        id: 'merged-pr-tip',
+        active: true,
+        branch: 'feat/merged-pr',
+        worktreePath: '/repo/.claude/worktrees/merged-pr',
+        handoffGroupKey: 'handoff:merged-pr',
+        summary: 'Merged PR tip chat',
+        updatedAt: '2026-12-22T08:02:00Z',
+      }),
+      // Lane 2: Locally merged branch (no GitHub PR)
+      makeSession({
+        id: 'merged-local',
+        branch: 'feat/local-merge',
+        summary: 'Locally merged branch',
+        updatedAt: '2026-12-22T07:40:00Z',
+      }),
+      // Lane 3: Worktree removed from disk (within 24h)
+      makeSession({
+        id: 'removed-wt',
+        active: true,
+        branch: 'feat/removed-wt',
+        worktreePath: '/repo/.claude/worktrees/gone',
+        summary: 'Removed worktree lane',
+        updatedAt: '2026-12-22T08:01:00Z',
+      }),
+      // Lane 4: Active unmerged worktree (should stay in lanes)
+      makeSession({
+        id: 'still-open',
+        active: true,
+        branch: 'feat/still-open',
+        worktreePath: '/repo/.claude/worktrees/still-open',
+        summary: 'Still open lane',
+        updatedAt: '2026-12-22T08:04:00Z',
+      }),
+      // Lane 5: New session started >1m AFTER PR merged on same branch name (should stay in lanes)
+      makeSession({
+        id: 'reused-branch',
+        active: true,
+        branch: 'feat/reused',
+        summary: 'Follow-up work after merge',
+        updatedAt: '2026-12-22T08:04:30Z',
+      }),
+    ];
+
+    const agents = buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length);
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents,
+      worktrees: [
+        { path: '/repo', branch: 'main', isMain: true },
+        { path: '/repo/.claude/worktrees/merged-pr', branch: 'feat/merged-pr', isMain: false },
+        { path: '/repo/.claude/worktrees/still-open', branch: 'feat/still-open', isMain: false },
+      ],
+      defaultBranch: 'main',
+      mergedPrs: [
+        {
+          id: 'pr-10',
+          num: 10,
+          title: 'Merged PR',
+          branch: 'feat/merged-pr',
+          mergedAt: '2m ago',
+          mergedAtIso: '2026-12-22T08:03:00Z',
+          summary: 'Merged PR',
+        },
+        {
+          id: 'pr-9',
+          num: 9,
+          title: 'Earlier PR on reused branch',
+          branch: 'feat/reused',
+          mergedAt: '35m ago',
+          mergedAtIso: '2026-12-22T07:30:00Z',
+          summary: 'Earlier PR',
+        },
+      ],
+      mergedBranches: ['feat/local-merge'],
+      nowMs,
+    });
+
+    expect(res.lanes.map((l) => l.tip.id)).toEqual(['reused-branch', 'still-open']);
+    // Resolved tips (within 24h) fold into standaloneAgents, while superseded parents stay suppressed
+    expect(res.standaloneAgents.map((a) => a.id)).toEqual([
+      'merged-pr-tip',
+      'removed-wt',
+      'merged-local',
+    ]);
+    expect(res.supersededSessionIds.has('merged-pr-parent')).toBe(true);
+  });
+
+  it('does not force inactive or stopped sessions to stay live for 15 minutes', () => {
+    const sessions: RawSession[] = [
+      makeSession({
+        id: 'agy-finished',
+        tool: 'agy',
+        active: false,
+        branch: 'feat/agy-done',
+        summary: 'Antigravity finished 2m ago',
+        updatedAt: '2026-12-22T08:03:00Z',
+      }),
+      makeSession({
+        id: 'claude-stopped',
+        tool: 'claude',
+        active: true,
+        branch: 'feat/claude-stopped',
+        summary: 'Claude stopped via Stop hook',
+        updatedAt: '2026-12-22T08:04:00Z',
+      }),
+    ];
+
+    const agents = buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length);
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents,
+      worktrees: [{ path: '/repo', branch: 'main', isMain: true }],
+      defaultBranch: 'main',
+      stoppedSessionIds: new Set(['claude-stopped']),
+      nowMs,
+    });
+
+    expect(res.lanes.map((l) => [l.tip.id, l.status])).toEqual([
+      ['claude-stopped', 'idle'],
+      ['agy-finished', 'idle'],
+    ]);
+  });
 });
