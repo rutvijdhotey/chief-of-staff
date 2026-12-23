@@ -430,4 +430,84 @@ describe('workstream lanes engine (D18)', () => {
     // Stopped & finished base-branch chats auto-resolve into standaloneAgents
     expect(res.standaloneAgents.map((a) => a.id)).toEqual(['live-stopped', 'done-1']);
   });
+
+  it('invariant: every un-stopped, unmerged active session surfaces in lanes and never in standaloneAgents', () => {
+    const activeSessions: RawSession[] = [
+      makeSession({
+        id: 'act-base-1',
+        active: true,
+        branch: 'v2',
+        summary: 'Active base branch chat 1',
+        updatedAt: '2026-12-22T08:04:00Z',
+      }),
+      makeSession({
+        id: 'act-base-2',
+        active: true,
+        branch: 'v2',
+        summary: 'Active base branch chat 2',
+        updatedAt: '2026-12-22T08:03:30Z',
+      }),
+      makeSession({
+        id: 'act-feat',
+        active: true,
+        branch: 'feat/in-progress',
+        summary: 'Active feature branch chat',
+        updatedAt: '2026-12-22T08:03:00Z',
+      }),
+      makeSession({
+        id: 'act-wt',
+        active: true,
+        branch: 'feat/wt-in-progress',
+        worktreePath: '/repo/.claude/worktrees/wt-live',
+        summary: 'Active worktree chat',
+        updatedAt: '2026-12-22T08:02:30Z',
+      }),
+      makeSession({
+        id: 'act-chain-tip',
+        active: true,
+        branch: 'v2',
+        handoffGroupKey: 'handoff:live-chain',
+        summary: 'Active handoff chain tip',
+        updatedAt: '2026-12-22T08:02:00Z',
+      }),
+    ];
+    const sessions: RawSession[] = [
+      ...activeSessions,
+      makeSession({
+        id: 'chain-parent',
+        active: false,
+        branch: 'v2',
+        handoffGroupKey: 'handoff:live-chain',
+        summary: 'Older parent in chain',
+        updatedAt: '2026-12-22T07:00:00Z',
+      }),
+      makeSession({
+        id: 'idle-base',
+        active: false,
+        branch: 'v2',
+        summary: 'Finished base chat',
+        updatedAt: '2026-12-22T07:30:00Z',
+      }),
+    ];
+
+    const agents = buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length);
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents,
+      worktrees: [
+        { path: '/repo', branch: 'v2', isMain: true },
+        { path: '/repo/.claude/worktrees/wt-live', branch: 'feat/wt-in-progress', isMain: false },
+      ],
+      defaultBranch: 'main',
+      nowMs,
+    });
+
+    const laneTipIds = new Set(res.lanes.map((l) => l.tip.id));
+    const standaloneIds = new Set(res.standaloneAgents.map((a) => a.id));
+    for (const s of activeSessions) {
+      expect(laneTipIds.has(s.id)).toBe(true);
+      expect(standaloneIds.has(s.id)).toBe(false);
+    }
+    expect(standaloneIds.has('idle-base')).toBe(true);
+  });
 });
