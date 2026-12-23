@@ -5,6 +5,7 @@ import type {
   GitWorktreeInfo,
   LaneStatus,
   LaneTrailItem,
+  MergedPrItem,
   RawSession,
   WorkstreamLane,
 } from '../types.js';
@@ -12,7 +13,7 @@ import { formatRelativeAge } from '../collectors/git-gh.js';
 import { formatCostUsd } from './pricing.js';
 
 const LANE_24H_MS = 24 * 60 * 60 * 1000;
-const LANE_LIVE_MS = 15 * 60 * 1000;
+const MERGE_REUSE_GRACE_MS = 60 * 1000;
 const DEFAULT_BRANCH_NAMES = new Set(['main', 'master', 'unknown', 'head', 'detached']);
 
 function isDefaultBranch(branch: string | undefined, repoDefaultBranch?: string): boolean {
@@ -48,6 +49,9 @@ export interface BuildLanesInput {
   worktrees: GitWorktreeInfo[];
   defaultBranch?: string;
   waitingSessionIds?: Set<string>;
+  stoppedSessionIds?: Set<string>;
+  mergedPrs?: MergedPrItem[];
+  mergedBranches?: string[];
   nowMs?: number;
 }
 
@@ -65,6 +69,26 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
     input.worktrees.filter((w) => !w.isMain).map((w) => w.path.replace(/[/\\]+$/, '')),
   );
   const waitingIds = input.waitingSessionIds ?? new Set<string>();
+  const stoppedIds = input.stoppedSessionIds ?? new Set<string>();
+
+  const locallyMergedBranches = new Set<string>();
+  for (const b of input.mergedBranches ?? []) {
+    if (!isDefaultBranch(b, input.defaultBranch)) {
+      locallyMergedBranches.add(b.trim().toLowerCase());
+    }
+  }
+
+  const mergedPrLatestMsByBranch = new Map<string, number>();
+  for (const pr of input.mergedPrs ?? []) {
+    if (!pr.branch || isDefaultBranch(pr.branch, input.defaultBranch)) continue;
+    const norm = pr.branch.trim().toLowerCase();
+    const parsed = pr.mergedAtIso ? Date.parse(pr.mergedAtIso) : Number.POSITIVE_INFINITY;
+    const ts = Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+    const prev = mergedPrLatestMsByBranch.get(norm);
+    if (prev === undefined || ts > prev) {
+      mergedPrLatestMsByBranch.set(norm, ts);
+    }
+  }
 
   // Build parentSessionId chain keys so parent -> child sessions link into one handoff group
   const sessionById = new Map(input.sessions.map((s) => [s.id, s]));
@@ -150,6 +174,32 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
     const tipUpdatedMs = Date.parse(tipRaw.updatedAt);
     const ageMs = Number.isFinite(tipUpdatedMs) ? nowMs - tipUpdatedMs : Number.POSITIVE_INFINITY;
     const hasOpenWorktree = Boolean(worktreePath && activeWorktreePaths.has(worktreePath));
+    const worktreeRemoved = Boolean(worktreePath && !hasOpenWorktree);
+
+    const normBranch = branch?.trim().toLowerCase();
+    let isMergedBranch = false;
+    if (normBranch) {
+      if (locallyMergedBranches.has(normBranch)) {
+        isMergedBranch = true;
+      } else if (mergedPrLatestMsByBranch.has(normBranch)) {
+        const mergedAtMs = mergedPrLatestMsByBranch.get(normBranch)!;
+        if (
+          !Number.isFinite(mergedAtMs) ||
+          !Number.isFinite(tipUpdatedMs) ||
+          tipUpdatedMs <= mergedAtMs + MERGE_REUSE_GRACE_MS
+        ) {
+          isMergedBranch = true;
+        }
+      }
+    }
+
+    // Auto-resolve rule: branch merged (PR or local git) OR backing worktree removed
+    if (isMergedBranch || worktreeRemoved) {
+      if (ageMs <= LANE_24H_MS) {
+        ungrouped.push(tipRaw);
+      }
+      continue;
+    }
 
     // Visibility rule: active within 24h OR backed by an open non-main worktree
     if (ageMs > LANE_24H_MS && !hasOpenWorktree) {
@@ -157,7 +207,8 @@ export function buildWorkstreamLanes(input: BuildLanesInput): BuildLanesResult {
     }
 
     const isWaiting = waitingIds.has(tipRaw.id);
-    const isLive = !isWaiting && (tipRaw.active || ageMs < LANE_LIVE_MS);
+    const isStopped = stoppedIds.has(tipRaw.id);
+    const isLive = !isWaiting && !isStopped && tipRaw.active;
     const status: LaneStatus = isWaiting ? 'waiting' : isLive ? 'live' : 'idle';
     const statusLabel =
       status === 'waiting'

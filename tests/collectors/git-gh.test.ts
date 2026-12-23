@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   collectGhMilestones,
   collectGitWorktrees,
+  collectMergedBranches,
   collectPrs24h,
   fetchPrCiStatus,
   mergePullRequest,
@@ -119,6 +120,57 @@ describe('git-gh collector', () => {
 
     const degraded = await collectGitWorktrees('/not-a-repo', async () => {
       throw new Error('not a git repository');
+    });
+    expect(degraded).toEqual([]);
+  });
+
+  it('populates branch and mergedAtIso on merged PRs from collectPrs24h', async () => {
+    const calls: string[][] = [];
+    const now = new Date('2026-12-22T08:05:00Z');
+    const res = await collectPrs24h(
+      '/repo',
+      async (_cmd, args) => {
+        calls.push(args);
+        if (args.includes('open')) {
+          return { stdout: '[]', stderr: '' };
+        }
+        return {
+          stdout: JSON.stringify([
+            {
+              number: 42,
+              title: 'Ship parallel lanes',
+              headRefName: 'feat/parallel-lanes',
+              mergedAt: '2026-12-22T07:55:00Z',
+              url: 'https://github.com/org/repo/pull/42',
+              body: 'Done',
+            },
+          ]),
+          stderr: '',
+        };
+      },
+      now,
+    );
+
+    expect(calls[1]).toContain('number,title,headRefName,mergedAt,url,body');
+    expect(res.merged).toHaveLength(1);
+    expect(res.merged[0]).toMatchObject({
+      num: 42,
+      branch: 'feat/parallel-lanes',
+      mergedAtIso: '2026-12-22T07:55:00Z',
+    });
+  });
+
+  it('collects locally merged branches and degrades cleanly on git error', async () => {
+    const calls: string[][] = [];
+    const branches = await collectMergedBranches('/repo', 'v2', async (_cmd, args) => {
+      calls.push(args);
+      return { stdout: 'v2\nfeat/done-one\nfix/done-two\n', stderr: '' };
+    });
+    expect(calls[0]).toEqual(['branch', '--merged', 'v2', '--format=%(refname:short)']);
+    expect(branches).toEqual(['v2', 'feat/done-one', 'fix/done-two']);
+
+    const degraded = await collectMergedBranches('/not-a-repo', undefined, async () => {
+      throw new Error('not a git repo');
     });
     expect(degraded).toEqual([]);
   });
