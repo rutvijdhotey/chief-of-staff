@@ -379,4 +379,55 @@ describe('workstream lanes engine (D18)', () => {
     expect(res.lanes[0].handoffCount).toBe(3);
     expect(res.standaloneAgents.map((a) => a.id)).toEqual(['v2-chat-1', 'v2-chat-2']);
   });
+
+  it('gives each live or waiting base-branch chat its own lane and resolves it to standaloneAgents once done', () => {
+    const sessions: RawSession[] = [
+      makeSession({
+        id: 'live-1',
+        active: true,
+        branch: 'v2',
+        summary: 'Recall vs show progress script',
+        updatedAt: '2026-12-22T08:04:00Z',
+      }),
+      makeSession({
+        id: 'live-2',
+        active: true,
+        branch: 'v2',
+        summary: 'GitHub Actions minutes efficiency',
+        updatedAt: '2026-12-22T08:03:00Z',
+      }),
+      makeSession({
+        id: 'live-stopped',
+        active: true,
+        branch: 'v2',
+        summary: 'Stopped chat on v2',
+        updatedAt: '2026-12-22T08:02:00Z',
+      }),
+      makeSession({
+        id: 'done-1',
+        active: false,
+        branch: 'v2',
+        summary: 'Finished chat on v2',
+        updatedAt: '2026-12-22T07:30:00Z',
+      }),
+    ];
+
+    const agents = buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length);
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents,
+      worktrees: [{ path: '/repo', branch: 'v2', isMain: true }],
+      defaultBranch: 'main',
+      stoppedSessionIds: new Set(['live-stopped']),
+      nowMs,
+    });
+
+    // Only the 2 genuinely live base-branch chats appear as separate lanes (no flip-flopping single v2 lane)
+    expect(res.lanes.map((l) => [l.tip.id, l.status])).toEqual([
+      ['live-1', 'live'],
+      ['live-2', 'live'],
+    ]);
+    // Stopped & finished base-branch chats auto-resolve into standaloneAgents
+    expect(res.standaloneAgents.map((a) => a.id)).toEqual(['live-stopped', 'done-1']);
+  });
 });
