@@ -318,4 +318,65 @@ describe('workstream lanes engine (D18)', () => {
       ['agy-finished', 'idle'],
     ]);
   });
+
+  it('treats the main worktree integration branch (e.g. v2 when origin/HEAD is main) as a default branch and anchors handoff chains to the newest worktree', () => {
+    const sessions: RawSession[] = [
+      // Two unrelated one-off chats on main worktree branch 'v2' (even though origin/HEAD is 'main')
+      makeSession({
+        id: 'v2-chat-1',
+        branch: 'v2',
+        summary: 'GitHub Actions minutes efficiency',
+        updatedAt: '2026-12-22T08:04:00Z',
+      }),
+      makeSession({
+        id: 'v2-chat-2',
+        branch: 'v2',
+        summary: 'Recall vs show progress script',
+        updatedAt: '2026-12-22T08:03:00Z',
+      }),
+      // Handoff chain where tip is in heartbeat worktree and older parent was in a different worktree
+      makeSession({
+        id: 'hb-tip',
+        branch: 'heartbeat/04-pushover',
+        worktreePath: '/repo/.claude/worktrees/heartbeat-a77309',
+        handoffGroupKey: 'handoff:hb',
+        summary: 'Heartbeat 09b',
+        updatedAt: '2026-12-22T08:02:00Z',
+      }),
+      makeSession({
+        id: 'hb-parent',
+        branch: 'heartbeat/04-pushover',
+        worktreePath: '/repo/.claude/worktrees/older-wt',
+        handoffGroupKey: 'handoff:hb',
+        summary: 'Heartbeat 01',
+        updatedAt: '2026-12-22T06:00:00Z',
+      }),
+      // Another session directly in the same heartbeat worktree (no handoff key)
+      makeSession({
+        id: 'hb-plan',
+        branch: 'heartbeat/04-pushover',
+        worktreePath: '/repo/.claude/worktrees/heartbeat-a77309',
+        summary: 'Heartbeat plan and tickets',
+        updatedAt: '2026-12-22T07:00:00Z',
+      }),
+    ];
+
+    const agents = buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length);
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents,
+      worktrees: [
+        { path: '/repo', branch: 'v2', isMain: true },
+        { path: '/repo/.claude/worktrees/heartbeat-a77309', branch: 'heartbeat/04-pushover', isMain: false },
+      ],
+      defaultBranch: 'main',
+      nowMs,
+    });
+
+    // 'v2' chats should NOT collapse into a fake 'v2' lane; they belong in standaloneAgents
+    expect(res.lanes.map((l) => l.name)).toEqual(['heartbeat/04-pushover']);
+    // All 3 heartbeat sessions (chain + same-worktree chat) collapse into ONE lane, not two duplicates
+    expect(res.lanes[0].handoffCount).toBe(3);
+    expect(res.standaloneAgents.map((a) => a.id)).toEqual(['v2-chat-1', 'v2-chat-2']);
+  });
 });

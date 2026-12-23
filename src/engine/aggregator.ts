@@ -288,7 +288,10 @@ export class CosAggregator {
     );
     const agents = allAgents.slice(0, 12);
 
-    const mergedBranches = await collectMergedBranches(target, defaultBranch);
+    const mergedBaseRefs = [defaultBranch, gitState.branch].filter(
+      (b): b is string => Boolean(b && b !== 'unknown' && b !== 'HEAD'),
+    );
+    const mergedBranches = await collectMergedBranches(target, mergedBaseRefs);
     const stoppedSessionIds = new Set<string>();
     for (const s of sessions) {
       const stoppedAt = this.stoppedSessions.get(s.id);
