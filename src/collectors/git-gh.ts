@@ -154,6 +154,27 @@ export async function collectGitWorktrees(
   }
 }
 
+export async function collectMergedBranches(
+  repoPath: string,
+  defaultBranch?: string,
+  execFn: ExecFn = defaultExec,
+): Promise<string[]> {
+  try {
+    const baseRef = defaultBranch?.trim() || 'HEAD';
+    const res = await execFn(
+      'git',
+      ['branch', '--merged', baseRef, '--format=%(refname:short)'],
+      { cwd: repoPath },
+    );
+    return res.stdout
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 function summarizeCi(checks: unknown): { ci: CiStatus; ciText: string } {
   if (!Array.isArray(checks) || checks.length === 0) {
     return { ci: 'pending', ciText: 'No checks' };
@@ -205,7 +226,7 @@ export async function collectPrs24h(
           '--limit',
           '25',
           '--json',
-          'number,title,mergedAt,url,body',
+          'number,title,headRefName,mergedAt,url,body',
         ],
         { cwd: repoPath },
       ),
@@ -250,11 +271,17 @@ export async function collectPrs24h(
       .map((p) => {
         const num = Number(p.number);
         const mergedAt = typeof p.mergedAt === 'string' ? p.mergedAt : undefined;
+        const branch =
+          typeof p.headRefName === 'string' && p.headRefName.trim()
+            ? p.headRefName.trim()
+            : undefined;
         return {
           id: `pr-${num}`,
           num,
           title: String(p.title ?? `PR #${num}`),
+          branch,
           mergedAt: formatRelativeAge(mergedAt, now),
+          mergedAtIso: mergedAt,
           summary: String(p.title ?? ''),
           url: typeof p.url === 'string' ? p.url : undefined,
         };

@@ -64,7 +64,9 @@ export interface MergedPrItem {
   id: string;
   num: number;
   title: string;
+  branch?: string;
   mergedAt: string;
+  mergedAtIso?: string;
   summary: string;
   url?: string;
 }
