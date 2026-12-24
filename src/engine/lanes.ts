@@ -53,13 +53,13 @@ function deriveLaneName(opts: {
     const stripped = opts.branch
       .replace(/^(?:feat|fix|chore|docs|build|claude|codex|agy|overnight)\//i, '')
       .trim();
-    if (stripped) return stripped.slice(0, 26);
+    if (stripped) return stripped;
   }
   if (opts.worktreePath) {
     const base = basename(opts.worktreePath);
-    if (base) return base.slice(0, 26);
+    if (base) return base;
   }
-  return opts.fallbackTitle.slice(0, 26);
+  return opts.fallbackTitle;
 }
 
 export interface BuildLanesInput {

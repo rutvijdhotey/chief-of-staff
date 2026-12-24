@@ -67,6 +67,26 @@ export function cleanChatBrief(text: string, maxLen = 100): string {
   return meaningful.slice(0, maxLen).trim();
 }
 
+/**
+ * Shortens text to at most `maxLen` characters, ending on a whole sentence where one
+ * fits, else on a whole word followed by an ellipsis.
+ */
+export function clipAtSentence(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  // One extra character so a sentence that ends exactly at the limit still counts.
+  const head = text.slice(0, maxLen + 1);
+  let end = 0;
+  // A lowercase letter after the stop means an abbreviation ("e.g. this"), not a sentence end.
+  for (const m of head.matchAll(/[.!?]["'”’)`]*(?=\s)/g)) {
+    const stop = m.index + m[0].length;
+    if (!/^\s+[a-z]/.test(text.slice(stop, stop + 8))) end = stop;
+  }
+  if (end > 0) return text.slice(0, end);
+  const words = text.slice(0, maxLen - 1);
+  const lastSpace = words.lastIndexOf(' ');
+  return `${(lastSpace > 0 ? words.slice(0, lastSpace) : words).trimEnd()}…`;
+}
+
 export function inferWorkType(toolNames: string[], hasPendingQuestion: boolean): WorkType {
   if (hasPendingQuestion) return 'Blocked';
   const last = toolNames[toolNames.length - 1]?.toLowerCase() ?? '';

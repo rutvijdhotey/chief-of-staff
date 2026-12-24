@@ -19,6 +19,30 @@ describe('claude collector', () => {
     );
   });
 
+  it('keeps whole sentences in the latest activity, up to 280 characters', () => {
+    const activityOf = (text: string) =>
+      parseClaudeJsonl(
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: '2026-12-12T10:00:00Z',
+          message: { content: [{ type: 'text', text }] },
+        }),
+        'sess_1',
+        '/tmp/sess_1.jsonl',
+      ).lastActivity;
+
+    const medium = `Green. I'll ${'run the suite and '.repeat(9)}then open the PR.`;
+    expect(medium.length).toBeGreaterThan(140);
+    expect(activityOf(medium)).toBe(medium);
+
+    const first = `First ${'word '.repeat(30)}end, e.g. this one.`;
+    expect(activityOf(`${first} Second ${'word '.repeat(60)}end.`)).toBe(first);
+
+    const unbroken = activityOf('word '.repeat(100))!;
+    expect(unbroken.length).toBeLessThanOrEqual(280);
+    expect(unbroken).toMatch(/word…$/);
+  });
+
   it('extracts tokens, edited files, failed test runs, and trailing assistant question', () => {
     const jsonl = [
       JSON.stringify({
