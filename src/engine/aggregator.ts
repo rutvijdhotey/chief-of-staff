@@ -139,10 +139,11 @@ export class CosAggregator {
     baseRefs: string[],
     sessionBranches: Array<string | undefined>,
   ): Promise<Map<string, BranchEvidence>> {
-    const branches = await collectBranchEvidence(target, baseRefs, this.execFn);
-    for (const name of new Set(sessionBranches)) {
-      const ev = name ? branches.get(name) : undefined;
-      if (!name || !ev?.remoteGone || ev.merged) continue;
+    const names = new Set(sessionBranches.filter((b): b is string => Boolean(b)));
+    const branches = await collectBranchEvidence(target, baseRefs, this.execFn, names);
+    for (const name of names) {
+      const ev = branches.get(name);
+      if (!ev?.remoteGone || ev.merged) continue;
       ev.unmergedCommits = await countUnmergedCommits(target, name, baseRefs, this.execFn);
     }
     return branches;
@@ -368,7 +369,9 @@ export class CosAggregator {
       capturedLimits?.sessionContextWindows,
       sessions.length,
     );
-    const agents = allAgents.slice(0, 12);
+    const agents = allAgents
+      .filter((a) => !a.updatedAt || nowMs - Date.parse(a.updatedAt) <= 24 * 60 * 60 * 1000)
+      .slice(0, 12);
 
     const branches = await this.collectLaneEvidence(
       target,

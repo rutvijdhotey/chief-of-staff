@@ -73,6 +73,10 @@ describe('project remote and branch evidence (real git)', () => {
     commit('merged-work');
     git('checkout', '-q', 'v2');
     git('merge', '-q', '--no-ff', '-m', 'merge', 'feat/merged');
+    git('checkout', '-qb', 'feat/fast-forwarded');
+    commit('ff-work');
+    git('checkout', '-q', 'v2');
+    git('merge', '-q', '--ff-only', 'feat/fast-forwarded');
     git('update-ref', 'refs/remotes/private/v2', 'HEAD');
     git('branch', 'feat/fresh');
     // Local v2 has not been pulled since the merge.
@@ -104,6 +108,12 @@ describe('project remote and branch evidence (real git)', () => {
     const { baseRefs } = await collectProjectRemote(repo, 'v2');
     const ev = await collectBranchEvidence(repo, baseRefs);
     expect(ev.get('feat/merged')?.merged).toBe(true);
+  }, T);
+
+  it('counts a fast-forwarded branch as merged', async () => {
+    const { baseRefs } = await collectProjectRemote(repo, 'v2');
+    const ev = await collectBranchEvidence(repo, baseRefs);
+    expect(ev.get('feat/fast-forwarded')?.merged).toBe(true);
   }, T);
 
   it('does not call a new branch with no commits of its own merged', async () => {

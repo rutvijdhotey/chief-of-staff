@@ -1,4 +1,4 @@
-import type { NeedsMeKind, ProjectSnapshot, ToolKind } from '../src/types.js';
+import type { NeedsMeKind, ProjectSnapshot, ToolKind, WorkstreamLane } from '../src/types.js';
 
 export interface CockpitUiState {
   projects: string[];
@@ -79,8 +79,7 @@ export function renderCockpitHtml(
         matchesFeature(ag.ticket) ||
         matchesFeature(ag.file)),
   );
-  const filteredLanes = (snap.lanes ?? []).filter(
-    (lane) =>
+  const matchesLane = (lane: WorkstreamLane): boolean =>
       (harness === 'all' || lane.tool === harness) &&
       (!feature ||
         matchesFeature(lane.name) ||
@@ -92,8 +91,8 @@ export function renderCockpitHtml(
         lane.name.toLowerCase().includes(q) ||
         (lane.branch ?? '').toLowerCase().includes(q) ||
         lane.tip.summary.toLowerCase().includes(q) ||
-        lane.activity.toLowerCase().includes(q)),
-  );
+        lane.activity.toLowerCase().includes(q));
+  const filteredLanes = (snap.lanes ?? []).filter(matchesLane);
   const filteredStandalone = (snap.standaloneAgents ?? []).filter(
     (ag) =>
       (harness === 'all' || ag.tool === harness) &&
@@ -538,6 +537,27 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
     : '<tr><td colspan="5" class="dim">No active agent sessions detected</td></tr>';
 
   const lanesLiveCount = filteredLanes.filter((l) => l.status === 'live').length;
+  const closedLanesHtml = (
+    [
+      ['DONE 24H', snap.finishedLanes],
+      ['PARKED', snap.parkedLanes],
+    ] as const
+  )
+    .map(([label, all]) => {
+      const closed = (all ?? []).filter(matchesLane);
+      if (closed.length === 0) return '';
+      const chips = closed
+        .slice(0, 6)
+        .map(
+          (l) =>
+            `<span class="standalone-chip" title="${escapeHtml(l.tip.summary)}">${escapeHtml(l.name)} <span class="dim">${escapeHtml(l.reason ?? '')}</span></span>`,
+        )
+        .join('');
+      const extra = closed.length > 6 ? `<span class="dim">+${closed.length - 6}</span>` : '';
+      return `<div class="standalone-strip"><span class="mono dim" style="font-size:10.5px;">${label} (${closed.length}):</span>${chips}${extra}</div>`;
+    })
+    .join('');
+
   const lanesSectionHtml =
     filteredLanes.length > 0
       ? `
@@ -594,7 +614,7 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
                       ${escapeHtml(lane.tip.summary)}
                       ${lane.tip.deepLink ? `<a class="btn btn-xs" style="margin-left:4px;" href="${safeHref(lane.tip.deepLink)}">Chat ↗</a>` : ''}
                     </div>
-                    <div class="lane-activity">${escapeHtml(lane.activity)}</div>
+                    <div class="lane-activity">${escapeHtml(lane.reason ?? lane.activity)}</div>
                     <div class="dim mono" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(lane.tip.file)}</div>
                     <div class="lane-meta">
                       ${trailHtml}
@@ -731,6 +751,7 @@ function agentCostTooltip(ag: ProjectSnapshot['agents'][number]): string {
         </div>
 
         ${lanesSectionHtml}
+        ${closedLanesHtml ? `<div>${closedLanesHtml}</div>` : ''}
 
         ${
           filteredLanes.length > 0

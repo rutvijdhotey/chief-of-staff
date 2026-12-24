@@ -1,4 +1,4 @@
-import type { ProjectSnapshot, ToolKind } from '../types.js';
+import type { ProjectSnapshot, ToolKind, WorkstreamLane } from '../types.js';
 import { getAlertFingerprint } from '../engine/dedup.js';
 
 export type HarnessFilter = 'all' | 'claude' | 'agy';
@@ -79,7 +79,7 @@ export function filterSnapshotView(
     );
   });
 
-  const lanes = snap.lanes?.filter((lane) => {
+  const matchesLane = (lane: WorkstreamLane): boolean => {
     if (harness !== 'all' && lane.tool !== harness) return false;
     if (!feature) return true;
     return (
@@ -89,7 +89,10 @@ export function filterSnapshotView(
       matchesFeature(lane.tip.ticket) ||
       matchesFeature(lane.tip.file)
     );
-  });
+  };
+  const lanes = snap.lanes?.filter(matchesLane);
+  const finishedLanes = snap.finishedLanes?.filter(matchesLane);
+  const parkedLanes = snap.parkedLanes?.filter(matchesLane);
 
   const standaloneAgents = snap.standaloneAgents?.filter((ag) => {
     if (harness !== 'all' && ag.tool !== harness) return false;
@@ -127,6 +130,8 @@ export function filterSnapshotView(
     needsMe,
     agents,
     lanes,
+    finishedLanes,
+    parkedLanes,
     standaloneAgents,
     alerts,
     progress: {
@@ -711,7 +716,9 @@ function renderMainLines(
         const [t1, t2] = wrapTwoLines(rawTitle, Math.max(10, colWidth - 2));
         const linkedT1 = osc8Link(lane.tip.deepLink, t1, hyperlinks);
         const line3 = `  ${isSelected ? p.bold(linkedT1) : linkedT1}`;
-        const line4 = t2 ? `  ${t2}` : `  ${p.dim(sanitizeTerminalText(lane.activity))}`;
+        const line4 = lane.reason
+          ? `  ${p.amber(sanitizeTerminalText(lane.reason))}`
+          : t2 ? `  ${t2}` : `  ${p.dim(sanitizeTerminalText(lane.activity))}`;
 
         const fileText =
           lane.tip.file && lane.tip.file !== '—' ? sanitizeTerminalText(lane.tip.file) : '—';
@@ -815,6 +822,18 @@ function renderMainLines(
         );
       }
     }
+  }
+
+  for (const [label, closed] of [
+    ['✓ Done 24h', snap.finishedLanes],
+    ['Parked', snap.parkedLanes],
+  ] as const) {
+    if (!closed?.length) continue;
+    const shown = closed
+      .slice(0, 3)
+      .map((l) => sanitizeTerminalText(l.reason ? `${l.name} — ${l.reason}` : l.name));
+    const extra = closed.length > 3 ? ` · +${closed.length - 3}` : '';
+    lines.push(p.dim(` ${label} (${closed.length}): ${shown.join(' · ')}${extra}`));
   }
   lines.push('');
 

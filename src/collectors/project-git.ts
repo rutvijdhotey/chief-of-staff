@@ -109,11 +109,25 @@ export async function collectProjectRemote(
   };
 }
 
-/** What git alone can say about each local branch. Absent from the map = the branch is deleted. */
+/** True when someone committed on this branch, going by its reflog. */
+async function hasOwnCommits(repoPath: string, branch: string, execFn: ExecFn): Promise<boolean> {
+  const actions = await gitLines(
+    repoPath,
+    ['log', '-g', '--format=%gs', `refs/heads/${branch}`, '--'],
+    execFn,
+  );
+  return actions.some((a) => /^(?:commit|cherry-pick|revert|am)\b/.test(a));
+}
+
+/**
+ * What git alone can say about each local branch. Absent from the map = the branch is deleted.
+ * `names` limits the per-branch reflog check to branches the caller cares about.
+ */
 export async function collectBranchEvidence(
   repoPath: string,
   baseRefs: string[],
   execFn: ExecFn = defaultExec,
+  names?: Set<string>,
 ): Promise<Map<string, BranchEvidence>> {
   const merged = new Set<string>();
   const baseHistory = new Set<string>();
@@ -145,9 +159,12 @@ export async function collectBranchEvidence(
     execFn,
   )) {
     const [name, sha, unix, ...track] = line.split(' ');
+    // A tip on the base's own line is either a new branch or a fast-forwarded one.
+    const ambiguous = merged.has(name) && baseHistory.has(sha) && (!names || names.has(name));
     out.set(name, {
-      // A tip on the base's own line has no commits of its own: a new branch, not a merged one.
-      merged: merged.has(name) && !baseHistory.has(sha),
+      merged:
+        merged.has(name) &&
+        (!baseHistory.has(sha) || (ambiguous && (await hasOwnCommits(repoPath, name, execFn)))),
       remoteGone: track.join(' ') === '[gone]',
       tipMs: Number(unix) * 1000,
     });

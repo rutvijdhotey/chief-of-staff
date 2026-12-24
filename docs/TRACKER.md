@@ -3,7 +3,7 @@
 ## 1. Current phase
 
 **Phase:** v1 + D13/D14/D15 + Dogfood Polish Live on `main` · Ready for Next Slice
-**Next free IDs:** Decision `D18`, Idea `F6`
+**Next free IDs:** Decision `D20`, Idea `F6`
 
 ## 2. Documents
 
@@ -21,7 +21,7 @@ None.
 
 ## 4. Decided
 
-Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, D17, D18. See `docs/ARCHITECTURE.md` §1 for full details.
+Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, D17, D18, D19. See `docs/ARCHITECTURE.md` §1 for full details.
 
 ## 5. Plans
 
@@ -35,6 +35,8 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, 
 
 ## 6. Next actions
 
+- [ ] Review and merge PR #16, then `fix/lane-lifecycle` (D19, stacked on it); restart `cos watch` to load it.
+- [ ] Next slice: lane controls (mark done, snooze, reopen).
 - [ ] Review & merge PR #12 (`fix/context-limits-dogfood` → `main`: https://github.com/rutvijdhotey/chief-of-staff/pull/12 — unblocks 1M Claude context display in `cos watch`/`cos open` on `main`), rebuild `/opt/homebrew/bin/cos` on `main`, and optionally verify a Claude Code CLI turn populates `~/.cos-dash/rate-limits.json` (handoff: `docs/handoffs/2026-12-19-post-pr12-next-slice.md`).
 
 ## Changelog
@@ -56,3 +58,4 @@ Decided: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, D12, D13, D14, D15, D16, 
 | 2026-12-19 | D17: per-chat context occupancy, passive Claude statusLine capture, and account-wide 5h/7d capacity limits (`feat/context-and-limits`). |
 | 2026-12-19 | PR #12 (`fix/context-limits-dogfood`): inferred 1M Claude context window when observed turn tokens exceed 200k (`src/engine/pricing.ts`, `src/engine/rework.ts`); verified `~/.claude/settings.json` `statusLine` wiring and confirmed active Claude Desktop sessions do not invoke CLI `statusLine` or write local numeric quota state (119/119 tests, live `cos watch` + `cos open` verified). |
 | 2026-12-22 | D18: Parallel workstream road lanes (Variant A), multi-worktree/handoff grouping, and NEEDS ME / Thrash cleanup (`feat/parallel-lanes`). |
+| 2026-12-23 | D19: lane lifecycle and correct project remote on `fix/lane-lifecycle` (172/172 tests, checked against live Notebound data). |

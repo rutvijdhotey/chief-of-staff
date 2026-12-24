@@ -125,4 +125,11 @@ describe('aggregator uses the project remote', () => {
     const snap = await agg.getSnapshot(repo);
     expect(snap.needsMe.map((n) => n.sessionId)).toEqual(['brand-new']);
   }, 60_000);
+
+  it('leaves chats quiet for more than 24h out of the agent list', async () => {
+    await chat(repo, 'recent', 60);
+    await chat(repo, 'old', 30 * 60);
+    const snap = await make().getSnapshot(repo);
+    expect(snap.agents.map((a) => a.id)).toEqual(['recent']);
+  }, 60_000);
 });
