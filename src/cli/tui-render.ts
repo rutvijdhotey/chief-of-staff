@@ -566,27 +566,27 @@ function splitByDisplayCols(text: string, maxCols: number): [string, string] {
   return [text.slice(0, i), text.slice(i).trim()];
 }
 
-function wrapTwoLines(text: string, maxCols: number): [string, string] {
-  const clean = sanitizeTerminalText(text);
-  if (maxCols <= 2) return splitByDisplayCols(clean, Math.max(1, maxCols));
-  if (visibleLength(clean) <= maxCols) return [clean, ''];
-
-  const words = clean.split(' ');
-  let line1 = '';
-  let idx = 0;
-  for (; idx < words.length; idx++) {
-    const candidate = line1 ? `${line1} ${words[idx]}` : words[idx];
-    if (visibleLength(candidate) <= maxCols) {
-      line1 = candidate;
-    } else {
-      break;
+/** Wraps text at word boundaries, splitting only words wider than a whole line. */
+function wrapText(text: string, maxCols: number): string[] {
+  const cols = Math.max(1, maxCols);
+  const lines: string[] = [];
+  let line = '';
+  for (const word of sanitizeTerminalText(text).split(' ')) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (visibleLength(candidate) <= cols) {
+      line = candidate;
+      continue;
+    }
+    if (line) lines.push(line);
+    line = word;
+    while (visibleLength(line) > cols) {
+      const [head, rest] = splitByDisplayCols(line, cols);
+      lines.push(head);
+      line = rest;
     }
   }
-  if (!line1) {
-    return splitByDisplayCols(clean, maxCols);
-  }
-  const rest = words.slice(idx).join(' ').trim();
-  return [line1, rest];
+  if (line) lines.push(line);
+  return lines;
 }
 
 function renderMainLines(
@@ -709,29 +709,31 @@ function renderMainLines(
         const costPart = lane.totalCostLabel ? p.dim(` ${sanitizeTerminalText(lane.totalCostLabel)}`) : '';
         const safeName = sanitizeTerminalText(lane.name);
         const headerPrefix = isSelected ? p.bold(p.cyan('▸')) : ' ';
-        const line1 = `${headerPrefix}${statusGlyph} ${p.bold(`L${laneNum} · ${safeName}`)}`;
-        const line2 = `  ${statusText}${ctxColored}${costPart}`;
+        const nameLines = wrapText(`L${laneNum} · ${safeName}`, colWidth - 3).map(
+          (l, i) => `${i === 0 ? `${headerPrefix}${statusGlyph}` : '  '} ${p.bold(l)}`,
+        );
+        const statusLine = `  ${statusText}${ctxColored}${costPart}`;
 
-        const rawTitle = sanitizeTerminalText(lane.tip.summary);
-        const [t1, t2] = wrapTwoLines(rawTitle, Math.max(10, colWidth - 2));
-        const linkedT1 = osc8Link(lane.tip.deepLink, t1, hyperlinks);
-        const line3 = `  ${isSelected ? p.bold(linkedT1) : linkedT1}`;
-        const line4 = lane.reason
-          ? `  ${p.amber(sanitizeTerminalText(lane.reason))}`
-          : t2 ? `  ${t2}` : `  ${p.dim(sanitizeTerminalText(lane.activity))}`;
-
-        const fileText =
-          lane.tip.file && lane.tip.file !== '—' ? sanitizeTerminalText(lane.tip.file) : '—';
-        const line5 = `  ${p.dim(fileText)}`;
+        const body = (text: string, style: (s: string) => string): string[] =>
+          wrapText(text, colWidth - 2).map((l) => `  ${style(l)}`);
+        const titleLines = body(lane.tip.summary, (l) => {
+          const linked = osc8Link(lane.tip.deepLink, l, hyperlinks);
+          return isSelected ? p.bold(linked) : linked;
+        });
+        const activityLines = lane.reason ? body(lane.reason, p.amber) : body(lane.activity, p.dim);
+        const fileLines = body(lane.tip.file || '—', p.dim);
         const chainWord = lane.handoffCount === 1 ? 'chat' : 'handoffs';
-        const line6 = `  ${p.dim(`↳ ${lane.handoffCount} ${chainWord} · ${sanitizeTerminalText(lane.age)}`)}`;
+        const chainLine = `  ${p.dim(`↳ ${lane.handoffCount} ${chainWord} · ${sanitizeTerminalText(lane.age)}`)}`;
 
         colBlocks.push(
-          [line1, line2, line3, line4, line5, line6].map((l) => padRightAnsi(l, colWidth)),
+          [...nameLines, statusLine, ...titleLines, ...activityLines, ...fileLines, chainLine].map(
+            (l) => padRightAnsi(l, colWidth),
+          ),
         );
       }
 
-      for (let lineIdx = 0; lineIdx < 6; lineIdx++) {
+      const rowHeight = Math.max(...colBlocks.map((b) => b.length));
+      for (let lineIdx = 0; lineIdx < rowHeight; lineIdx++) {
         lines.push(colBlocks.map((b) => b[lineIdx] ?? ' '.repeat(colWidth)).join(divider));
       }
 
@@ -831,7 +833,10 @@ function renderMainLines(
     if (!closed?.length) continue;
     const shown = closed
       .slice(0, 3)
-      .map((l) => sanitizeTerminalText(l.reason ? `${l.name} — ${l.reason}` : l.name));
+      .map((l) => {
+        const name = l.name.slice(0, 26).trimEnd();
+        return sanitizeTerminalText(l.reason ? `${name} — ${l.reason}` : name);
+      });
     const extra = closed.length > 3 ? ` · +${closed.length - 3}` : '';
     lines.push(p.dim(` ${label} (${closed.length}): ${shown.join(' · ')}${extra}`));
   }

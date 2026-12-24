@@ -755,6 +755,65 @@ describe('tui-render', () => {
     age: '1h ago',
   });
 
+  /** Joins the wrapped lines of one lane column (0-based) back into plain text. */
+  const columnText = (out: string, col: number): string =>
+    out
+      .split('\n')
+      .filter((l) => l.includes('┆'))
+      .map((l) => (l.split(' ┆ ')[col] ?? '').replace(/^.*│ /, '').trim())
+      .join(' ')
+      .replace(/\s+/g, ' ');
+
+  const fullTextLanes = () => {
+    const name = 'Build: prune old chat scratch folders at every chat start';
+    const title = 'Heartbeat 09b: admin check before enrolment, with the phone number confirmed twice';
+    const activity =
+      "Green. I'll commit, bring v2 in, then run every suite with the new and base screenshots at the same time. After that I'll open the PR.";
+    const file = '.claude/worktrees/heartbeat-a77309/supabase/migrations/20261222_admin_check_before_enrolment.sql';
+    const reason = 'Remote branch gone · 3 unmerged commits · worktree still has uncommitted edits';
+    const base = closedLane('one', 'finished', '');
+    const live = {
+      ...base,
+      id: 'lane-one',
+      name,
+      status: 'live' as const,
+      statusLabel: 'Testing',
+      reason: undefined,
+      activity,
+      tip: { ...base.tip, summary: title, file },
+    };
+    const short = { ...live, id: 'lane-two', name: 'short', reason, activity: 'hidden', tip: { ...live.tip, summary: 'Short' } };
+    return { name, title, activity, file, reason, lanes: [live, short] };
+  };
+
+  it('wraps every lane field in full instead of cutting it at the column edge', () => {
+    const t = fullTextLanes();
+    for (const width of [100, 130, 200]) {
+      const out = renderCockpit(makeSnapshot({ alerts: [], needsMe: [], lanes: t.lanes }), {
+        width,
+        height: 80,
+        noColor: true,
+      });
+      const one = columnText(out, 0);
+      expect(one).toContain(`L1 · ${t.name}`);
+      expect(one).toContain(t.title);
+      expect(one).toContain(t.activity);
+      expect(one.replace(/ /g, '')).toContain(t.file);
+      expect(one).not.toContain('…');
+      expect(columnText(out, 1)).toContain(t.reason);
+      for (const line of out.split('\n')) expect(visibleLength(line)).toBeLessThanOrEqual(width);
+    }
+  });
+
+  it('keeps the Done row compact when a lane has a long name', () => {
+    const long = 'Build: prune old chat scratch folders at every chat start';
+    const out = renderCockpit(
+      makeSnapshot({ lanes: [], finishedLanes: [closedLane(long, 'finished', 'PR #9 merged')] }),
+      { width: 150, height: 40, noColor: true },
+    );
+    expect(out).toContain('Build: prune old chat scra — PR #9 merged');
+  });
+
   it('collapses finished and parked lanes into one row each, even with no open lanes', () => {
     const out = renderCockpit(
       makeSnapshot({

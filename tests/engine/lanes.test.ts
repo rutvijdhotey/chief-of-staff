@@ -21,6 +21,24 @@ function makeSession(overrides: Partial<RawSession> & { id: string }): RawSessio
 describe('workstream lanes engine (D18)', () => {
   const nowMs = Date.parse('2026-12-22T08:05:00Z');
 
+  it('keeps the full lane name, whether from the branch or the chat title', () => {
+    const sessions = [
+      makeSession({ id: 'a', active: true, branch: 'feat/a-branch-name-well-past-twenty-six-characters', summary: 'A' }),
+      makeSession({ id: 'b', active: true, branch: 'v2', summary: 'Build: prune old chat scratch folders' }),
+    ];
+    const res = buildWorkstreamLanes({
+      sessions,
+      agents: buildAgentTasks(sessions, new Set(), undefined, undefined, undefined, sessions.length),
+      worktrees: [{ path: '/repo', branch: 'v2', isMain: true }],
+      defaultBranch: 'v2',
+      nowMs,
+    });
+    expect(res.lanes.map((l) => l.name).sort()).toEqual([
+      'Build: prune old chat scratch folders',
+      'a-branch-name-well-past-twenty-six-characters',
+    ]);
+  });
+
   it('collapses nested handoff chains into one lane, marks parents superseded, and routes main-branch one-offs to standaloneAgents', () => {
     const sessions: RawSession[] = [
       makeSession({

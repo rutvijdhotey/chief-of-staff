@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import type { GitWorktreeInfo, RawSession, TurnUsage } from '../types.js';
 import {
   cleanChatBrief,
+  clipAtSentence,
   extractHandoffGroupKey,
   extractTicket,
   inferWorkType,
@@ -188,7 +189,7 @@ export function parseClaudeJsonl(
         lastAssistantText = joined;
         lastTurnRole = 'assistant';
         if (!ticket) ticket = extractTicket(joined);
-        const briefAct = cleanChatBrief(joined, 140);
+        const briefAct = clipAtSentence(cleanChatBrief(joined, Infinity), 280);
         if (briefAct) lastActivity = briefAct;
         log.push(`[claude] ${joined.slice(0, 180)}`);
       }
