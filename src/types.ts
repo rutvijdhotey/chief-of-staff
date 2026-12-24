@@ -69,6 +69,7 @@ export interface MergedPrItem {
   mergedAtIso?: string;
   summary: string;
   url?: string;
+  baseBranch?: string;
 }
 
 export interface TurnUsage {
@@ -269,7 +270,16 @@ export interface RawSession {
   deepLink?: string;
 }
 
-export type LaneStatus = 'live' | 'waiting' | 'idle';
+export interface BranchEvidence {
+  merged: boolean;
+  /** Tracked a remote branch that no longer exists. */
+  remoteGone: boolean;
+  tipMs?: number;
+  unmergedCommits?: number;
+}
+
+/** `finished` = proven done in the last 24h; `parked` = quiet for 24h with its worktree still open. */
+export type LaneStatus = 'live' | 'waiting' | 'idle' | 'finished' | 'parked';
 
 export interface LaneTrailItem {
   id: string;
@@ -288,6 +298,8 @@ export interface WorkstreamLane {
   tool: ToolKind;
   status: LaneStatus;
   statusLabel: string;
+  /** Why a lane is finished, parked or possibly finished. */
+  reason?: string;
   tip: AgentTask;
   activity: string;
   handoffCount: number;
@@ -310,6 +322,8 @@ export interface ProjectSnapshot {
   prsMerged: MergedPrItem[];
   agents: AgentTask[];
   lanes?: WorkstreamLane[];
+  finishedLanes?: WorkstreamLane[];
+  parkedLanes?: WorkstreamLane[];
   standaloneAgents?: AgentTask[];
   alerts: AlertItem[];
   moves: ExecutiveMove[];

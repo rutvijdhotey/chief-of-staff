@@ -99,6 +99,8 @@ export async function startCosServer(opts: {
   token?: string;
   aggregator: CosAggregator;
   webDistDir?: string;
+  /** How often viewers get a fresh snapshot when no watched file changes. */
+  refreshMs?: number;
 }): Promise<{
   url: string;
   token: string;
@@ -169,6 +171,17 @@ export async function startCosServer(opts: {
       }
     }
   };
+
+  // Merges, removed worktrees and ageing lanes change no watched file, so also refresh on a timer.
+  let timedRefreshRunning = false;
+  const refreshTimer = setInterval(() => {
+    if (timedRefreshRunning || sseClients.size === 0) return;
+    timedRefreshRunning = true;
+    void broadcastSnapshots().finally(() => {
+      timedRefreshRunning = false;
+    });
+  }, opts.refreshMs ?? 60_000);
+  refreshTimer.unref();
 
   const acquireRepoWatcher = (repoPath: string): (() => void) => {
     const existing = repoWatchers.get(repoPath);
@@ -533,6 +546,7 @@ export async function startCosServer(opts: {
     token,
     port: boundPort,
     close: async () => {
+      clearInterval(refreshTimer);
       for (const client of sseClients) {
         client.res.end();
       }

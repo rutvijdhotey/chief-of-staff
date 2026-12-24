@@ -844,5 +844,22 @@ describe('Variant C web UI renderer', () => {
     expect(html).toContain('App branding folder');
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).not.toContain('noisy thrash');
+
+    // Finished and parked lanes collapse into one row each and stay visible with no open lanes.
+    const closed = { ...snap.lanes![0], name: 'old<b>', reason: 'PR #5 merged 2h ago<i>' };
+    const closedHtml = renderCockpitHtml(
+      {
+        ...snap,
+        lanes: [],
+        finishedLanes: [{ ...closed, status: 'finished' }],
+        parkedLanes: [{ ...closed, status: 'parked', reason: 'Quiet 3d · worktree open' }],
+      },
+      { projects: ['/tmp/notebound'], selectedItemId: null, cmdFilter: '', mergeConfirmId: null },
+    );
+    expect(closedHtml).toContain('DONE 24H (1):');
+    expect(closedHtml).toContain('PR #5 merged 2h ago&lt;i&gt;');
+    expect(closedHtml).toContain('PARKED (1):');
+    expect(closedHtml).toContain('Quiet 3d · worktree open');
+    expect(closedHtml).not.toContain('old<b>');
   });
 });

@@ -725,4 +725,61 @@ describe('tui-render', () => {
       expect(visibleLength(line)).toBeLessThanOrEqual(54);
     }
   });
+
+  const closedLane = (name: string, status: 'finished' | 'parked', reason: string) => ({
+    id: `lane-${name}`,
+    name,
+    tool: 'claude' as const,
+    status,
+    statusLabel: status,
+    reason,
+    tip: {
+      id: name,
+      name,
+      tool: 'claude' as const,
+      ticket: 'T-1',
+      summary: name,
+      file: '—',
+      collision: false,
+      active: false,
+      workType: 'Coding' as const,
+      progressPct: 100,
+      updatedAt: '2026-12-22T07:00:00Z',
+    },
+    activity: 'last action',
+    handoffCount: 1,
+    trail: [],
+    totalCostUsd: 0,
+    totalCostLabel: '$0.00',
+    updatedAt: '2026-12-22T07:00:00Z',
+    age: '1h ago',
+  });
+
+  it('collapses finished and parked lanes into one row each, even with no open lanes', () => {
+    const out = renderCockpit(
+      makeSnapshot({
+        lanes: [],
+        finishedLanes: [closedLane('blog', 'finished', 'PR #5 merged 2h ago')],
+        parkedLanes: [closedLane('pushover', 'parked', 'Remote branch gone · 3 unmerged commits')],
+      }),
+      { width: 150, height: 60, noColor: true },
+    );
+    expect(out).toContain('✓ Done 24h (1): blog — PR #5 merged 2h ago');
+    expect(out).toContain('Parked (1): pushover — Remote branch gone · 3 unmerged commits');
+  });
+
+  it('shows why an open lane may be finished', () => {
+    const lane = {
+      ...closedLane('pushover', 'parked', 'Remote branch gone · 3 unmerged commits'),
+      status: 'idle' as const,
+      statusLabel: 'Finished?',
+    };
+    const out = renderCockpit(makeSnapshot({ lanes: [lane] }), {
+      width: 90,
+      height: 60,
+      noColor: true,
+    });
+    expect(out).toContain('Finished?');
+    expect(out).toContain('Remote branch gone · 3 unmerged commits');
+  });
 });
