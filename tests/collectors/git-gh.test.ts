@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   collectGhMilestones,
+  collectGitState,
   collectGitWorktrees,
-  collectMergedBranches,
   collectPrs24h,
   fetchPrCiStatus,
   mergePullRequest,
@@ -151,7 +151,7 @@ describe('git-gh collector', () => {
       now,
     );
 
-    expect(calls[1]).toContain('number,title,headRefName,mergedAt,url,body');
+    expect(calls[1]).toContain('number,title,headRefName,baseRefName,mergedAt,url,body');
     expect(res.merged).toHaveLength(1);
     expect(res.merged[0]).toMatchObject({
       num: 42,
@@ -160,18 +160,59 @@ describe('git-gh collector', () => {
     });
   });
 
-  it('collects locally merged branches and degrades cleanly on git error', async () => {
+  it('sends every gh call to the given repo, including merges', async () => {
     const calls: string[][] = [];
-    const branches = await collectMergedBranches('/repo', 'v2', async (_cmd, args) => {
+    const exec = async (_cmd: string, args: string[]) => {
       calls.push(args);
-      return { stdout: 'v2\nfeat/done-one\nfix/done-two\n', stderr: '' };
-    });
-    expect(calls[0]).toEqual(['branch', '--merged', 'v2', '--format=%(refname:short)']);
-    expect(branches).toEqual(['v2', 'feat/done-one', 'fix/done-two']);
+      return { stdout: args[1] === 'view' ? '{}' : '[]', stderr: '' };
+    };
+    const slug = 'acme/app-v2';
+    await collectPrs24h('/repo', exec, new Date(), slug);
+    await fetchPrCiStatus('/repo', 7, exec, slug);
+    await mergePullRequest('/repo', 7, { ciStatus: 'pass', force: false, execFn: exec, slug });
+    await collectGhMilestones('/repo', exec, slug);
 
-    const degraded = await collectMergedBranches('/not-a-repo', undefined, async () => {
-      throw new Error('not a git repo');
+    const prCalls = calls.filter((a) => a[0] === 'pr');
+    expect(prCalls).toHaveLength(4);
+    for (const args of prCalls) expect(args.slice(-2)).toEqual(['-R', slug]);
+    expect(calls.find((a) => a[0] === 'api')?.[1]).toBe('repos/acme/app-v2/milestones?state=all');
+  });
+
+  it('keeps older merged PRs as lane evidence while listing only the last 24h as shipped', async () => {
+    const now = new Date('2026-12-22T08:00:00Z');
+    const pr = (number: number, mergedAt: string) => ({
+      number,
+      title: `PR ${number}`,
+      headRefName: `feat/${number}`,
+      baseRefName: 'v2',
+      mergedAt,
     });
-    expect(degraded).toEqual([]);
+    const res = await collectPrs24h(
+      '/repo',
+      async (_cmd, args) => ({
+        stdout: args.includes('merged')
+          ? JSON.stringify([pr(2, '2026-12-22T07:00:00Z'), pr(1, '2026-12-19T07:00:00Z')])
+          : '[]',
+        stderr: '',
+      }),
+      now,
+    );
+    expect(res.merged.map((p) => p.num)).toEqual([2]);
+    expect(res.mergedRecent.map((p) => p.num)).toEqual([2, 1]);
+    expect(res.mergedRecent[0].baseBranch).toBe('v2');
+  });
+
+  it('counts the newest commit on any base ref and never takes the index lock', async () => {
+    const calls: string[][] = [];
+    await collectGitState(
+      '/repo',
+      async (_cmd, args) => {
+        calls.push(args);
+        return { stdout: '', stderr: '' };
+      },
+      ['refs/remotes/private/v2'],
+    );
+    expect(calls).toContainEqual(['log', '-1', '--format=%cI', 'HEAD', 'refs/remotes/private/v2']);
+    expect(calls).toContainEqual(['--no-optional-locks', 'status', '--porcelain']);
   });
 });
